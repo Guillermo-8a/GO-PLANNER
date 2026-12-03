@@ -80,8 +80,8 @@ const CT = [
   ['MG DESPUÉS DE CFI', [['TY', (a) => cP(a.mgc)], ['Δ', cD('mgc')]]],
 ];
 const nrm = (x) => String(x ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
-const goaMonthly = (U, C, ty, F = {}) => {
-  const ly = ty - 1, corte = Math.max(...U.filter((r) => r.a === ty).map((r) => r.mes), 0), by = {};
+const goaMonthly = (U, C, ty, F = {}, base = null) => {
+  const ly = base && base < ty ? base : ty - 1, corte = Math.max(...U.filter((r) => r.a === ty).map((r) => r.mes), 0), by = {};
   const of = F.orig?.length ? new Set(F.orig) : null, mf = F.mes?.length ? F.mes.map(Number) : null, sf = F.sec?.length ? new Set(F.sec.map(nrm)) : null;
   const divOk = !F.div?.length || F.div.some((d) => /MERCANC/i.test(d));
   const secOf = {}; for (const r of C) if (r.sec) secOf[r.goa] = r.sec;
@@ -207,6 +207,7 @@ export default function ModuleMargen({ t, isDark, navIcon, navLabel, navDesc }) 
   const [GX, setGX] = useState(null);
   const goaRef = useRef(null);
   const [F, setF] = useState({});
+  const [base, setBase] = useState(null); // año base de comparación (null = año anterior)
   const [dim, setDim] = useState('sec');
   const [soloBaja, setSoloBaja] = useState(false);
   const [tab, setTab] = useState('detalle');
@@ -263,7 +264,7 @@ export default function ModuleMargen({ t, isDark, navIcon, navLabel, navDesc }) 
       setMsg({ ok: true, text: `GOA: utilidad ${n.u?.length ?? 0} filas · compras ${n.c?.length ?? 0} filas` });
     } catch (err) { setMsg({ ok: false, text: `Error: ${err.message}` }); }
   };
-  const G = useMemo(() => { if (!GX?.u?.length) return null; const ty = Math.max(...GX.u.map((r) => r.a)); return goaMonthly(GX.u, GX.c || [], ty, F); }, [GX, F]);
+  const G = useMemo(() => { if (!GX?.u?.length) return null; const ty = Math.max(...GX.u.map((r) => r.a)); return goaMonthly(GX.u, GX.c || [], ty, F, base); }, [GX, F, base]);
   const Gopt = useMemo(() => {
     if (!GX?.u?.length) return null;
     const u = (a) => [...new Set(a.filter(Boolean))].sort();
@@ -278,7 +279,7 @@ export default function ModuleMargen({ t, isDark, navIcon, navLabel, navDesc }) 
   const R = useMemo(() => {
     if (!X) return null;
     const years = [...new Set(X.rows.map((r) => r.a))].sort();
-    const ty = years[years.length - 1], ly = ty - 1;
+    const ty = years[years.length - 1], ly = base && base < ty && years.includes(base) ? base : ty - 1;
     if (!years.includes(ly)) return { err: `Falta el año ${ly} para comparar` };
     const pass = (r, skip) => Object.keys(F).every((k) => k === skip || !F[k]?.length || F[k].includes(r[k]));
     const rows = X.rows.filter((r) => (r.a === ty || r.a === ly) && pass(r));
@@ -310,7 +311,7 @@ export default function ModuleMargen({ t, isDark, navIcon, navLabel, navDesc }) 
       cat = { L: f(cl), T: f(ct) };
     }
     return { cat, ty, ly, TL, TT, VL, VT, ML, MT: TT.ub / VT, list, by, sL: stages(TL), sT: stages(TT), br: bridge(TL, TT), opt, n: rows.length };
-  }, [X, CAT, F, dim]);
+  }, [X, CAT, F, dim, base]);
 
   const card = `rounded-2xl border p-4 ${t.card}`;
   const th = `px-2 py-1.5 text-[10px] font-bold uppercase tracking-wide text-center whitespace-nowrap select-none ${t.tableHead}`;
@@ -320,6 +321,7 @@ export default function ModuleMargen({ t, isDark, navIcon, navLabel, navDesc }) 
   const stk = (top) => ({ position: 'sticky', top, zIndex: 2, background: isDark ? '#1d1830' : '#f4f0fc' });
   const axisTick = { fontSize: 10, fill: isDark ? '#948FA0' : '#6b7280' };
 
+  const yrs = [...new Set([...(X?.rows || []).map((r) => r.a), ...(GX?.u || []).map((r) => r.a)])].sort();
   const nF = Object.entries(F).filter(([, v]) => v?.length).length;
   const hasR = R && !R.err, FO = (k) => (hasR && R.opt[k]?.length ? R.opt[k] : Gopt?.[k] || []);
   const showMenu = hasR || G;
@@ -330,11 +332,13 @@ export default function ModuleMargen({ t, isDark, navIcon, navLabel, navDesc }) 
           <FilterSection label="Filtros (aplican a Resumen, Detalle y Por GOA)" isDark={isDark}>
             {DIMS.filter(([k]) => hasR || (G && ['div', 'sec', 'orig'].includes(k))).map(([k, l]) => <MS key={k} label={l} t={t} isDark={isDark} options={FO(k)} selected={F[k] || []} onChange={(a) => setF((s) => ({ ...s, [k]: a }))} />)}
             {((hasR && X.hasMes) || G) && <MS label="Mes" t={t} isDark={isDark} options={FO('mes')} selected={F.mes || []} onChange={(a) => setF((s) => ({ ...s, mes: a }))} />}
+            {yrs.length > 2 && <label className={`flex items-center gap-1.5 text-xs ${t.textMuted}`}>Año base<select value={base || ''} onChange={(e) => setBase(e.target.value ? +e.target.value : null)} className={`px-2 py-1 text-xs rounded-lg border ${t.input}`}><option value="">Año anterior</option>{yrs.slice(0, -1).map((y) => <option key={y} value={y}>{y}</option>)}</select></label>}
             {nF > 0 && <button onClick={() => setF({})} className={`px-3 py-1.5 text-xs rounded-lg ${t.btnGhost}`}>✕ Limpiar</button>}
           </FilterSection>
         </FilterMenu>
       )}
       <button onClick={traerBQ} className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg font-bold ${t.btnGhost}`}><Database size={14} /> BigQuery</button>
+      <input ref={fileRef} type="file" accept=".csv,.txt" className="hidden" onChange={onFile} />
       <button onClick={() => fileRef.current?.click()} className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg font-bold ${t.btnGhost}`}><Upload size={14} /> CSV</button>
       <input ref={goaRef} type="file" accept=".csv,.txt" multiple className="hidden" onChange={onGoa} />
       <button onClick={() => goaRef.current?.click()} className={`flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg font-bold ${t.btnGhost}`}><Upload size={14} /> GOA</button>
