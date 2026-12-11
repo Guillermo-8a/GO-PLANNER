@@ -40,21 +40,23 @@ const PILAR = {
   bomberazos: { label: 'Bomberazos', dot: '#F2F2F2' },
 };
 const PILAR_ORDER = ['financiero', 'demand', 'inventarios', 'bomberazos'];
-const AVATAR_GRADIENTS = [
-  'linear-gradient(135deg, #8A73AD, #4B4550)',
-  'linear-gradient(135deg, #E0BB3E, #8A6E1F)',
-  'linear-gradient(135deg, #9A9CA3, #4B4550)',
-  'linear-gradient(135deg, #8A73AD, #E0BB3E)',
+// Un color distinto por persona (según su lugar en el equipo) y un brillo arriba para que se vea como esfera.
+const AVATAR_COLORS = [
+  ['#B39DDB', '#6A4FA0'], ['#F2CF5B', '#B8860B'], ['#5FD3C4', '#1F7F86'], ['#F49A8B', '#B54A5E'],
+  ['#7FB6F5', '#3758B5'], ['#E79AD9', '#8E3F8C'], ['#A9DC76', '#4E8A3A'], ['#F7B267', '#C2571A'],
 ];
-const GLOW_COLORS = ['#8A73AD', '#E0BB3E', '#9A9CA3', '#B39DDB'];
-
+const AVATAR_INDEX = {};
 function hashName(name) {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
   return Math.abs(h);
 }
-function avatarGradient(name) { return AVATAR_GRADIENTS[hashName(name) % AVATAR_GRADIENTS.length]; }
-function avatarGlow(name) { return GLOW_COLORS[hashName(name) % GLOW_COLORS.length]; }
+function avatarColors(name) { return AVATAR_COLORS[(AVATAR_INDEX[name] ?? hashName(name)) % AVATAR_COLORS.length]; }
+function avatarGradient(name) {
+  const [c1, c2] = avatarColors(name);
+  return `radial-gradient(circle at 32% 26%, rgba(255,255,255,0.6), rgba(255,255,255,0) 45%), linear-gradient(140deg, ${c1}, ${c2})`;
+}
+function avatarGlow(name) { return avatarColors(name)[0]; }
 
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -489,7 +491,8 @@ export default function TeamTrackerPage() {
   }
 
   function exportExcel() {
-    const rec = recap ? Object.fromEntries(recap.rows.map((r) => [r.t.id, r])) : {};
+    const full = tasks && team ? computeRecap(tasks, team, recapWeek, todayISO()) : null;
+    const rec = full ? Object.fromEntries(full.rows.map((r) => [r.t.id, r])) : {};
     const LIGHT = { green: 'Verde', yellow: 'Amarillo', red: 'Rojo', none: '—' };
     const rows = (tasks || []).map((t) => ({
       Pilar: PILAR[t.pilar] ? PILAR[t.pilar].label : t.pilar,
@@ -497,9 +500,9 @@ export default function TeamTrackerPage() {
       Estado: STATUS[t.status] ? STATUS[t.status].label : t.status,
       Creado: t.createdDate, 'Fecha límite': t.dueDate, Completado: t.completedAt || '', Bitácora: t.comment || '',
       completedAt: t.completedAt || '', updatedAt: t.updatedAt || '', reopenedCount: t.reopenedCount || 0,
-      [`Arrastrada (sem ${recap ? isoWeekNumber(new Date(recap.ws + 'T12:00:00')) : ''})`]: rec[t.id] && rec[t.id].carried ? 'Sí' : 'No',
+      [`Arrastrada (sem ${full ? isoWeekNumber(new Date(full.ws + 'T12:00:00')) : ''})`]: rec[t.id] && rec[t.id].carried ? 'Sí' : 'No',
       'En riesgo': rec[t.id] && rec[t.id].risk ? 'Sí' : 'No',
-      Semáforo: recap ? LIGHT[recap.lightOf[t.assignee] || 'none'] : '',
+      Semáforo: full ? LIGHT[full.lightOf[t.assignee] || 'none'] : '',
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -519,7 +522,9 @@ export default function TeamTrackerPage() {
     const start = startOfWeek(new Date());
     return { start, end: addDays(start, 6), startISO: toISO(start), endISO: toISO(addDays(start, 6)) };
   }, []);
-  const recap = useMemo(() => (tasks && team ? computeRecap(tasks, team, recapWeek, todayISO()) : null), [tasks, team, recapWeek]);
+  (team || []).forEach((m, i) => { AVATAR_INDEX[m] = i; });
+  // El resumen respeta la persona seleccionada en la barra, igual que Tablero y Gantt
+  const recap = useMemo(() => (tasks && team ? computeRecap(visibleTasks, filter === 'all' ? team : [filter], recapWeek, todayISO()) : null), [visibleTasks, team, filter, recapWeek]);
   const historical = useMemo(() => {
     if (!tasks) return [];
     const due = tasks.filter((t) => t.dueDate <= todayISO());
@@ -937,7 +942,7 @@ function RecapLine({ r, extra }) {
   );
 }
 function RecapBlock({ title, tone, children, empty }) {
-  const items = [].concat(children).filter(Boolean);
+  const items = [children].flat(3).filter(Boolean);
   return (
     <section className={`tt-recap-block is-${tone}`}>
       <h4>{title}</h4>
@@ -1233,12 +1238,16 @@ body { background: #14121a; }
 
 .tt-member { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: none; background: none; color: #CFCBDA; border-radius: 9px; cursor: pointer; text-align: left; font-size: 13px; transition: all .2s ease; }
 .tt-member:hover { background: rgba(255,255,255,0.07); backdrop-filter: blur(6px); box-shadow: 0 10px 24px -8px var(--glow, transparent); transform: translateY(-1px); }
-.tt-member.is-active { background: rgba(255,255,255,0.1); color: #FFFFFF; font-weight: 600; box-shadow: 0 8px 20px -6px var(--glow, transparent); }
+.tt-member:focus { outline: none; } .tt-member:focus-visible { box-shadow: 0 0 0 2px var(--glow, #B39DDB); }
+.tt-member.is-active { background: linear-gradient(90deg, color-mix(in srgb, var(--glow, #ffffff) 26%, transparent), color-mix(in srgb, var(--glow, #ffffff) 6%, transparent)); color: #FFFFFF; font-weight: 600; box-shadow: 0 10px 24px -10px var(--glow, transparent); }
+.tt-member.is-active::before { content: ''; position: absolute; left: -6px; top: 22%; bottom: 22%; width: 3px; border-radius: 3px; background: var(--glow, #EDEBF2); box-shadow: 0 0 10px var(--glow, #EDEBF2); }
+.tt-member.is-active .tt-avatar { box-shadow: 0 0 0 2px #16141a, 0 0 0 3.5px var(--glow, #EDEBF2), 0 4px 12px -2px var(--glow, transparent); }
+.tt-member.is-active .tt-member-count { background: color-mix(in srgb, var(--glow, #ffffff) 35%, transparent); color: #fff; }
 .tt-side.is-collapsed .tt-member { justify-content: center; padding: 7px 0; }
 .tt-member-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-member-count { font-size: 11px; background: rgba(255,255,255,0.1); padding: 1px 6px; border-radius: 10px; }
 
-.tt-avatar { width: 24px; height: 24px; border-radius: 50%; color: #16141a; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; flex-shrink: 0; box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
+.tt-avatar { width: 24px; height: 24px; border-radius: 50%; color: #16141a; text-shadow: 0 1px 0 rgba(255,255,255,0.35); transition: box-shadow .2s ease; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; flex-shrink: 0; box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
 .tt-avatar-all { background: rgba(255,255,255,0.14); color: #EDEBF2; }
 .tt-avatar-sm { width: 19px; height: 19px; font-size: 9px; }
 
