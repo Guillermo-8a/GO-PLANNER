@@ -62,8 +62,25 @@ function uid() {
 function toISO(d) {
   return d.toISOString().slice(0, 10);
 }
+// Hoy en hora de CDMX (toISOString daría el día siguiente después de las 6 pm)
+const TZ = 'America/Mexico_City';
 function todayISO() {
-  return toISO(new Date());
+  return new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+}
+function nowStamp() { return new Date().toISOString(); }
+function stampDay(s) { return s ? new Date(s).toLocaleDateString('en-CA', { timeZone: TZ }) : ''; }
+function isoAdd(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+function mondayOf(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return isoAdd(iso, dow === 0 ? -6 : 1 - dow);
+}
+function isoDiff(a, b) { // días de a → b
+  const [y1, m1, d1] = a.split('-').map(Number); const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 }
 function startOfWeek(d) {
   const date = new Date(d);
@@ -91,6 +108,83 @@ function fmtShort(iso) {
   const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   return `${parseInt(d, 10)} ${meses[parseInt(m, 10) - 1]}`;
 }
+// Cambio de estado con trazabilidad: fecha de cierre, última actualización y reaperturas.
+function withStatus(t, next) {
+  if (next === t.status) return t;
+  const stamp = nowStamp();
+  return {
+    ...t, status: next,
+    completedAt: next === 'done' ? todayISO() : null,
+    reopenedCount: (t.reopenedCount || 0) + (t.status === 'done' ? 1 : 0),
+    lastStatusChangeAt: stamp, updatedAt: stamp,
+  };
+}
+
+// Recap semanal (lunes a domingo, CDMX). Cada tarea cae en una sola persona y un solo pilar, así cuadran contra el total.
+const PRIO_RANK = { AA: 0, A: 1, B: 2, C: 3 };
+function computeRecap(tasks, team, ws, today) {
+  const we = isoAdd(ws, 6), nws = isoAdd(ws, 7), nwe = isoAdd(ws, 13);
+  const ref = today < ws ? ws : today > we ? we : today; // "hoy" dentro de la semana elegida
+  const rows = tasks.map((t) => {
+    const done = t.status === 'done';
+    const due = t.dueDate || '';
+    const created = t.createdDate || '';
+    const completedWeek = done && !!t.completedAt && t.completedAt >= ws && t.completedAt <= we;
+    // activa en esa semana: ya existía y no estaba cerrada (las Hechas sin fecha de cierre no cuentan)
+    const active = (!created || created <= we) && (!done || (!!t.completedAt && t.completedAt > we));
+    const hi = t.priority === 'AA' || t.priority === 'A';
+    const overdue = active && due < ref;
+    const last = stampDay(t.updatedAt) || stampDay(t.lastStatusChangeAt) || created;
+    return {
+      t, completedWeek, active, hi, overdue,
+      carried: active && due < ws,
+      dueWeek: active && due >= ws && due <= we,
+      commit: (active && due <= we) || completedWeek,
+      ahead: completedWeek && due > we,
+      risk: active && hi && due <= isoAdd(ref, 2),
+      stalled: t.status === 'progress' && !!last && last <= isoAdd(ref, -3),
+      nextWeek: active && due >= nws && due <= nwe,
+      histNoDate: done && !t.completedAt,
+      daysLate: overdue && due ? isoDiff(due, ref) : 0,
+      idle: last ? isoDiff(last, ref) : 0,
+    };
+  });
+  const agg = (list) => {
+    const s = { commit: 0, done: 0, carried: 0, dueWeek: 0, risk: 0, stalled: 0, aaLate: 0, hiLate: 0, ahead: 0 };
+    list.forEach((r) => {
+      if (r.commit) s.commit++; if (r.completedWeek) s.done++; if (r.carried) s.carried++; if (r.dueWeek) s.dueWeek++;
+      if (r.risk) s.risk++; if (r.stalled) s.stalled++; if (r.ahead) s.ahead++;
+      if (r.overdue && r.t.priority === 'AA') s.aaLate++; if (r.overdue && r.hi) s.hiLate++;
+    });
+    const ratio = s.commit ? s.done / s.commit : null;
+    s.pct = ratio === null ? null : Math.round(ratio * 100);
+    s.light = ratio === null && s.aaLate === 0 ? 'none'
+      : s.aaLate >= 2 || (ratio !== null && ratio < 0.5) ? 'red'
+        : s.aaLate === 1 || (ratio !== null && ratio < 0.8) ? 'yellow' : 'green';
+    return s;
+  };
+  const group = (keys, keyOf) => {
+    const map = {}; keys.forEach((k) => (map[k] = []));
+    rows.forEach((r) => { const k = keyOf(r.t) || '—'; (map[k] = map[k] || []).push(r); });
+    return Object.entries(map).map(([k, list]) => ({ key: k, ...agg(list) }));
+  };
+  const sortP = (a, b) => (PRIO_RANK[a.t.priority] ?? 9) - (PRIO_RANK[b.t.priority] ?? 9) || (a.t.dueDate || '').localeCompare(b.t.dueDate || '');
+  const byMember = group(team || [], (t) => t.assignee);
+  return {
+    ws, we, nws, nwe, ref, rows, total: agg(rows), byMember, byPilar: group(PILAR_ORDER, (t) => t.pilar),
+    lightOf: Object.fromEntries(byMember.map((m) => [m.key, m.light])),
+    hiClosed: rows.filter((r) => r.completedWeek && r.hi).sort(sortP),
+    aheadList: rows.filter((r) => r.ahead).sort(sortP),
+    hiLate: rows.filter((r) => r.overdue && r.hi).sort(sortP),
+    oldestCarried: rows.filter((r) => r.carried).sort((a, b) => (a.t.dueDate || '').localeCompare(b.t.dueDate || '')).slice(0, 8),
+    stalledList: rows.filter((r) => r.stalled).sort((a, b) => b.idle - a.idle),
+    riskList: rows.filter((r) => r.risk).sort(sortP),
+    nextWeek: rows.filter((r) => (r.carried && r.hi) || r.nextWeek).sort(sortP),
+    lateWithLog: rows.filter((r) => r.overdue && (r.t.comment || '').trim()).sort(sortP),
+    histNoDate: rows.filter((r) => r.histNoDate).length,
+  };
+}
+
 function initials(name) {
   return name.split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 }
@@ -189,6 +283,7 @@ export default function TeamTrackerPage() {
   const [collapsed, setCollapsed] = useState(false);
   const [groupBy, setGroupBy] = useState('status');
   const [editScope, setEditScope] = useState('solo');
+  const [recapWeek, setRecapWeek] = useState(() => mondayOf(todayISO()));
 
   const tabsRef = useRef({});
   const editingRef = useRef(false);
@@ -330,7 +425,7 @@ export default function TeamTrackerPage() {
           ? { ...t, title: form.title.trim(), dueDate: form.dueDate, priority: form.priority, pilar: form.pilar, notas: form.notas }
           : t)));
       } else {
-        saveTasks(tasks.map((t) => (t.id === form.id ? { ...t, ...form, title: form.title.trim() } : t)));
+        saveTasks(tasks.map((t) => (t.id === form.id ? withStatus({ ...t, ...form, status: t.status, title: form.title.trim() }, form.status) : t)));
       }
     } else if (form.assignee === '__ALL__') {
       const groupId = uid();
@@ -358,13 +453,13 @@ export default function TeamTrackerPage() {
     const idx = STATUS_ORDER.indexOf(task.status);
     let next = STATUS_ORDER[(idx + 1) % STATUS_ORDER.length];
     if (next === 'done' && !isAdmin) next = 'pending'; // solo admin confirma "Hecho"
-    saveTasks(tasks.map((t) => (t.id === task.id ? { ...t, status: next, completedAt: next === 'done' ? todayISO() : null } : t)));
+    saveTasks(tasks.map((t) => (t.id === task.id ? withStatus(t, next) : t)));
   }
   function deleteTask(id) { saveTasks(tasks.filter((t) => t.id !== id)); }
   function handleCommentChange(id, value) { setDrafts((d) => ({ ...d, [id]: value })); }
   function handleCommentBlur(id) {
     if (!(id in drafts)) return;
-    saveTasks(tasks.map((t) => (t.id === id ? { ...t, comment: drafts[id] } : t)));
+    saveTasks(tasks.map((t) => (t.id === id && (t.comment || '') !== drafts[id] ? { ...t, comment: drafts[id], updatedAt: nowStamp() } : t)));
   }
 
   function addMember() {
@@ -394,11 +489,17 @@ export default function TeamTrackerPage() {
   }
 
   function exportExcel() {
+    const rec = recap ? Object.fromEntries(recap.rows.map((r) => [r.t.id, r])) : {};
+    const LIGHT = { green: 'Verde', yellow: 'Amarillo', red: 'Rojo', none: '—' };
     const rows = (tasks || []).map((t) => ({
       Pilar: PILAR[t.pilar] ? PILAR[t.pilar].label : t.pilar,
       Actividad: t.title, Responsable: t.assignee, Prioridad: t.priority,
       Estado: STATUS[t.status] ? STATUS[t.status].label : t.status,
       Creado: t.createdDate, 'Fecha límite': t.dueDate, Completado: t.completedAt || '', Bitácora: t.comment || '',
+      completedAt: t.completedAt || '', updatedAt: t.updatedAt || '', reopenedCount: t.reopenedCount || 0,
+      [`Arrastrada (sem ${recap ? isoWeekNumber(new Date(recap.ws + 'T12:00:00')) : ''})`]: rec[t.id] && rec[t.id].carried ? 'Sí' : 'No',
+      'En riesgo': rec[t.id] && rec[t.id].risk ? 'Sí' : 'No',
+      Semáforo: recap ? LIGHT[recap.lightOf[t.assignee] || 'none'] : '',
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -418,31 +519,7 @@ export default function TeamTrackerPage() {
     const start = startOfWeek(new Date());
     return { start, end: addDays(start, 6), startISO: toISO(start), endISO: toISO(addDays(start, 6)) };
   }, []);
-  const weekTasks = useMemo(() => (!tasks ? [] : tasks.filter((t) => t.dueDate >= week.startISO && t.dueDate <= week.endISO)), [tasks, week]);
-  const weekByMember = useMemo(() => {
-    const byMember = {};
-    (team || []).forEach((m) => (byMember[m] = { total: 0, done: 0, late: 0 }));
-    weekTasks.forEach((t) => {
-      if (!byMember[t.assignee]) byMember[t.assignee] = { total: 0, done: 0, late: 0 };
-      byMember[t.assignee].total += 1;
-      if (t.status === 'done') {
-        byMember[t.assignee].done += 1;
-        if (t.completedAt && t.completedAt > t.dueDate) byMember[t.assignee].late += 1;
-      }
-    });
-    return byMember;
-  }, [weekTasks, team]);
-  const weekByPilar = useMemo(() => {
-    const byPilar = {};
-    PILAR_ORDER.forEach((p) => (byPilar[p] = { total: 0, done: 0 }));
-    weekTasks.forEach((t) => {
-      if (!byPilar[t.pilar]) byPilar[t.pilar] = { total: 0, done: 0 };
-      byPilar[t.pilar].total += 1;
-      if (t.status === 'done') byPilar[t.pilar].done += 1;
-    });
-    return byPilar;
-  }, [weekTasks]);
-  const weekTotals = useMemo(() => weekTasks.reduce((acc, t) => ({ total: acc.total + 1, done: acc.done + (t.status === 'done' ? 1 : 0) }), { total: 0, done: 0 }), [weekTasks]);
+  const recap = useMemo(() => (tasks && team ? computeRecap(tasks, team, recapWeek, todayISO()) : null), [tasks, team, recapWeek]);
   const historical = useMemo(() => {
     if (!tasks) return [];
     const due = tasks.filter((t) => t.dueDate <= todayISO());
@@ -582,7 +659,7 @@ export default function TeamTrackerPage() {
             </>
           )}
           {tab === 'gantt' && <GanttView tasks={visibleTasks} range={ganttRange} />}
-          {tab === 'resumen' && <ResumenView week={week} totals={weekTotals} byMember={weekByMember} byPilar={weekByPilar} />}
+          {tab === 'resumen' && <ResumenView recap={recap} onWeek={setRecapWeek} />}
           {tab === 'desempeno' && isAdmin && <DesempenoView data={historical} />}
           {tab === 'ho' && <HOView team={team} ho={ho || HO_DEFAULT} isAdmin={isAdmin} onSave={saveHo} onNotice={setNotice} />}
         </main>
@@ -846,46 +923,123 @@ function GanttView({ tasks, range }) {
   );
 }
 
-function ResumenView({ week, totals, byMember, byPilar }) {
-  const rate = totals.total ? Math.round((totals.done / totals.total) * 100) : null;
-  const members = Object.entries(byMember);
+const LIGHT_UI = { green: { c: '#6FCF97', l: 'Verde' }, yellow: { c: '#E0BB3E', l: 'Amarillo' }, red: { c: '#E57373', l: 'Rojo' }, none: { c: 'rgba(255,255,255,0.2)', l: 'Sin compromisos' } };
+function RecapLine({ r, extra }) {
+  const t = r.t;
+  return (
+    <div className="tt-recap-line">
+      <PriorityBadge code={t.priority} />
+      <div className="tt-recap-line-main">
+        <span className="tt-recap-line-title">{t.title}</span>
+        <span className="tt-tag">{t.assignee || 'Sin asignar'} · vence {fmtShort(t.dueDate)}{extra ? ` · ${extra}` : ''}</span>
+      </div>
+    </div>
+  );
+}
+function RecapBlock({ title, tone, children, empty }) {
+  const items = [].concat(children).filter(Boolean);
+  return (
+    <section className={`tt-recap-block is-${tone}`}>
+      <h4>{title}</h4>
+      {items.length ? items : <p className="tt-empty-hint">{empty}</p>}
+    </section>
+  );
+}
+function RecapTable({ title, rows, labelOf }) {
+  return (
+    <>
+      <h4 className="tt-subhead">{title}</h4>
+      <div className="tt-recap-table-wrap">
+        <table className="tt-recap-table">
+          <thead><tr><th /><th>Compromisos</th><th>Completadas</th><th>% avance</th><th>Arrastradas</th><th>AA/A vencidas</th><th>Semáforo</th></tr></thead>
+          <tbody>
+            {rows.map((m) => (
+              <tr key={m.key}>
+                <td className="tt-recap-name">{labelOf(m.key)}</td>
+                <td>{m.commit}</td><td>{m.done}</td><td>{m.pct === null ? '—' : `${m.pct}%`}</td>
+                <td>{m.carried}</td><td className={m.hiLate ? 'is-bad' : ''}>{m.hiLate}</td>
+                <td><span className="tt-light" style={{ background: LIGHT_UI[m.light].c }} title={LIGHT_UI[m.light].l} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+function ResumenView({ recap, onWeek }) {
+  // Lun–mié abre en "Martes · corrección"; jue–dom en "Viernes · cierre"
+  const [mode, setMode] = useState(() => (['Mon', 'Tue', 'Wed'].includes(new Date().toLocaleDateString('en-US', { timeZone: TZ, weekday: 'short' })) ? 'martes' : 'viernes'));
+  if (!recap) return null;
+  const { total: T } = recap;
+  const thisMonday = mondayOf(todayISO());
+  const wk = isoWeekNumber(new Date(recap.ws + 'T12:00:00'));
+  const nameOf = (k) => (k === '—' ? 'Sin asignar' : k);
+  const pilarOf = (k) => (PILAR[k] ? PILAR[k].label : k === '—' ? 'Sin pilar' : k);
+  const reds = [...recap.byMember.filter((m) => m.light === 'red').map((m) => nameOf(m.key)), ...recap.byPilar.filter((m) => m.light === 'red').map((m) => pilarOf(m.key))];
+  const best = recap.byMember.filter((m) => m.pct !== null && m.light !== 'red').sort((a, b) => b.pct - a.pct || b.done - a.done).slice(0, 3);
+  const kpis = [
+    ['Compromisos', T.commit], ['Completadas', T.done], ['% avance', T.pct === null ? '—' : `${T.pct}%`],
+    ['Arrastradas', T.carried], ['En riesgo', T.risk], ['Estancadas', T.stalled],
+  ];
+
+  const vanBien = (
+    <RecapBlock key="bien" title="Van bien" tone="good" empty="Sin cierres esta semana todavía.">
+      {best.length > 0 && <p className="tt-recap-chips">{best.map((m) => <span key={m.key}>{nameOf(m.key)} · {m.pct}%</span>)}</p>}
+      {recap.hiClosed.map((r) => <RecapLine key={'c' + r.t.id} r={r} extra={`cerrada ${fmtShort(r.t.completedAt)}`} />)}
+      {recap.aheadList.filter((r) => !r.hi).map((r) => <RecapLine key={'a' + r.t.id} r={r} extra="adelantada" />)}
+    </RecapBlock>
+  );
+  const vanBajos = (
+    <RecapBlock key="bajos" title="Van bajos" tone="bad" empty="Nada en rojo.">
+      {reds.length > 0 && <p className="tt-recap-chips is-bad">{reds.map((n) => <span key={n}>{n}</span>)}</p>}
+      {recap.hiLate.map((r) => <RecapLine key={'v' + r.t.id} r={r} extra={`${r.daysLate} d vencida${r.stalled ? ` · sin mover ${r.idle} d` : ''}`} />)}
+      {recap.oldestCarried.filter((r) => !r.hi).map((r) => <RecapLine key={'o' + r.t.id} r={r} extra={`arrastrada ${r.daysLate} d`} />)}
+      {recap.stalledList.filter((r) => !(r.overdue && r.hi)).map((r) => <RecapLine key={'s' + r.t.id} r={r} extra={`en curso sin mover ${r.idle} d`} />)}
+    </RecapBlock>
+  );
+  const riesgos = (
+    <RecapBlock key="riesgo" title="Riesgos · AA/A vencidas o por vencer (2 días)" tone="warn" empty="Sin AA/A en riesgo.">
+      {recap.riskList.map((r) => <RecapLine key={'r' + r.t.id} r={r} extra={r.daysLate ? `${r.daysLate} d vencida` : 'por vencer'} />)}
+    </RecapBlock>
+  );
+  const causas = (
+    <RecapBlock key="causas" title="Causas de atraso (bitácora)" tone="warn" empty="Las vencidas no tienen notas en bitácora.">
+      {recap.lateWithLog.map((r) => <RecapLine key={'b' + r.t.id} r={r} extra={r.t.comment.trim().slice(0, 140)} />)}
+    </RecapBlock>
+  );
+  const proxima = (
+    <RecapBlock key="prox" title={`Próxima semana · ${fmtShort(recap.nws)}–${fmtShort(recap.nwe)}`} tone="next" empty="Sin compromisos para la próxima semana.">
+      {recap.nextWeek.map((r) => <RecapLine key={'n' + r.t.id} r={r} extra={r.carried ? 'arrastrada' : ''} />)}
+    </RecapBlock>
+  );
+
   return (
     <div className="tt-resumen">
-      <div className="tt-resumen-banner">
-        <div>
-          <span className="tt-tag">Semana del {fmtShort(week.startISO)} al {fmtShort(week.endISO)}</span>
-          <p className="tt-banner-big">{totals.done} de {totals.total || 0}<span className="tt-banner-small"> pendientes con fecha esta semana, completados</span></p>
+      <div className="tt-recap-top">
+        <div className="tt-recap-week">
+          <button onClick={() => onWeek(isoAdd(recap.ws, -7))} aria-label="Semana anterior">‹</button>
+          <span>Semana {wk} · {fmtShort(recap.ws)}–{fmtShort(recap.we)}</span>
+          <button onClick={() => onWeek(isoAdd(recap.ws, 7))} aria-label="Semana siguiente">›</button>
+          {recap.ws !== thisMonday && <button className="tt-recap-today" onClick={() => onWeek(thisMonday)}>Hoy</button>}
         </div>
-        <ProgressRing pct={rate} />
+        <div className="tt-group-toggle">
+          <button className={mode === 'martes' ? 'is-active' : ''} onClick={() => setMode('martes')}>Martes · corrección</button>
+          <button className={mode === 'viernes' ? 'is-active' : ''} onClick={() => setMode('viernes')}>Viernes · cierre</button>
+        </div>
       </div>
-      <h4 className="tt-subhead">Por persona</h4>
-      {members.length === 0 && <p className="tt-empty-hint">Agrega gente al equipo para ver su avance.</p>}
-      <div className="tt-bars">
-        {members.map(([name, s]) => {
-          const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
-          return (
-            <div className="tt-bar-row" key={name}>
-              <div className="tt-bar-label"><span className="tt-avatar tt-avatar-sm" style={{ background: avatarGradient(name) }}>{initials(name)}</span>{name}</div>
-              <div className="tt-bar-track"><div className="tt-bar-fill" style={{ width: `${pct}%`, background: avatarGradient(name) }} /></div>
-              <div className="tt-bar-value">{s.done}/{s.total}{s.late > 0 && <span className="tt-bar-late"> · {s.late} tarde</span>}</div>
-            </div>
-          );
-        })}
+
+      <div className="tt-recap-kpis">
+        {kpis.map(([k, v]) => <div key={k} className="tt-recap-kpi"><span className="tt-tag">{k}</span><b>{v}</b></div>)}
       </div>
-      <h4 className="tt-subhead">Por pilar</h4>
-      <div className="tt-bars">
-        {PILAR_ORDER.map((p) => {
-          const s = byPilar[p] || { total: 0, done: 0 };
-          const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
-          return (
-            <div className="tt-bar-row" key={p}>
-              <div className="tt-bar-label"><span className="tt-dot" style={{ background: PILAR[p].dot }} />{PILAR[p].label}</div>
-              <div className="tt-bar-track"><div className="tt-bar-fill" style={{ width: `${pct}%`, background: PILAR[p].dot }} /></div>
-              <div className="tt-bar-value">{s.done}/{s.total}</div>
-            </div>
-          );
-        })}
+      {recap.histNoDate > 0 && <p className="tt-empty-hint">{recap.histNoDate} tareas Hechas históricas sin fecha de cierre: no cuentan en ninguna semana.</p>}
+
+      <div className="tt-recap-blocks">
+        {mode === 'martes' ? [riesgos, vanBajos, proxima, vanBien] : [vanBien, vanBajos, causas, proxima]}
       </div>
+
+      <RecapTable title="Por persona" rows={recap.byMember} labelOf={nameOf} />
+      <RecapTable title="Por pilar" rows={recap.byPilar} labelOf={pilarOf} />
     </div>
   );
 }
@@ -1191,6 +1345,33 @@ body { background: #14121a; }
 .tt-bar-value { width: 130px; flex-shrink: 0; font-size: 12px; color: #B7B2C4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .tt-bar-late { color: #E0A0A0; }
 .tt-desempeno-note { margin-bottom: 14px; }
+.tt-recap-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.tt-recap-top .tt-group-toggle { margin-bottom: 0; }
+.tt-recap-week { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.tt-recap-week button { border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.05); color: #E8E6EE; border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+.tt-recap-week .tt-recap-today { font-size: 11px; color: #E0BB3E; }
+.tt-recap-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.tt-recap-kpi { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.tt-recap-kpi b { font-size: 24px; font-weight: 700; }
+.tt-recap-blocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tt-recap-block { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-left: 3px solid #9A9CA3; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tt-recap-block h4 { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; color: #E8E6EE; }
+.tt-recap-block.is-good { border-left-color: #6FCF97; } .tt-recap-block.is-bad { border-left-color: #E57373; }
+.tt-recap-block.is-warn { border-left-color: #E0BB3E; } .tt-recap-block.is-next { border-left-color: #B39DDB; }
+.tt-recap-line { display: flex; gap: 8px; align-items: flex-start; }
+.tt-recap-line-main { display: flex; flex-direction: column; min-width: 0; }
+.tt-recap-line-title { font-size: 13px; overflow-wrap: anywhere; }
+.tt-recap-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.tt-recap-chips span { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(111,207,151,0.14); color: #A8E6C1; }
+.tt-recap-chips.is-bad span { background: rgba(229,115,115,0.15); color: #F2B8B8; }
+.tt-recap-table-wrap { overflow-x: auto; }
+.tt-recap-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 560px; }
+.tt-recap-table th { text-align: right; font-weight: 500; color: #948FA0; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.tt-recap-table td { text-align: right; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tt-recap-table .tt-recap-name { text-align: left; font-family: inherit; white-space: nowrap; }
+.tt-recap-table td.is-bad { color: #E57373; font-weight: 700; }
+.tt-light { display: inline-block; width: 11px; height: 11px; border-radius: 50%; }
+@media (max-width: 760px) { .tt-recap-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tt-recap-blocks { grid-template-columns: 1fr; } }
 
 .tt-ho { display: flex; flex-direction: column; gap: 14px; animation: ttFadeIn .3s ease; }
 .tt-ho-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
