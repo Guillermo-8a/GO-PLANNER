@@ -594,14 +594,14 @@ export default function TeamTrackerPage() {
 
           <button className={`tt-member ${filter === 'all' ? 'is-active' : ''}`} onClick={() => setFilter('all')} title="Todos">
             <span className="tt-avatar tt-avatar-all">{tasks.filter((t) => t.status !== 'done').length}</span>
-            {!collapsed && <span className="tt-member-name">Todos</span>}
+            <span className="tt-member-name">Todos</span>
           </button>
 
 
           {team.map((m) => (
             <button key={m} className={`tt-member ${filter === m ? 'is-active' : ''}`} style={{ '--glow': avatarGlow(m) }} onClick={() => setFilter(m)} title={m}>
               <span className="tt-avatar" style={{ background: avatarGradient(m) }}>{initials(m)}</span>
-              {!collapsed && (<><span className="tt-member-name">{m}</span><span className="tt-member-count">{workload[m] || 0}</span></>)}
+              <span className="tt-member-name">{m}</span><span className="tt-member-count">{workload[m] || 0}</span>
             </button>
           ))}
 
@@ -651,6 +651,7 @@ export default function TeamTrackerPage() {
           </header>
 
           {notice && <div className="tt-notice">{notice}</div>}
+          <div className="tt-scroll">
 
           {tab === 'board' && (
             <>
@@ -667,6 +668,7 @@ export default function TeamTrackerPage() {
           {tab === 'resumen' && <ResumenView recap={recap} onWeek={setRecapWeek} />}
           {tab === 'desempeno' && isAdmin && <DesempenoView data={historical} />}
           {tab === 'ho' && <HOView team={team} ho={ho || HO_DEFAULT} isAdmin={isAdmin} onSave={saveHo} onNotice={setNotice} />}
+          </div>
         </main>
 
         {showForm && (
@@ -1194,7 +1196,7 @@ const CSS = `
 html, body { margin: 0; padding: 0; }
 body { background: #14121a; }
 .tt-page {
-  position: relative; height: 100vh; width: 100%; box-sizing: border-box;
+  position: relative; height: 100vh; height: 100dvh; width: 100%; box-sizing: border-box;
   padding: 28px; overflow: hidden; display: flex; flex-direction: column;
   background: radial-gradient(ellipse 60% 50% at 15% 10%, rgba(138,115,173,0.35), transparent 60%),
               radial-gradient(ellipse 55% 45% at 90% 85%, rgba(224,187,62,0.22), transparent 60%),
@@ -1221,7 +1223,7 @@ body { background: #14121a; }
 .tt-side { width: 210px; flex-shrink: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
   background: rgba(255,255,255,0.045); backdrop-filter: blur(18px); border: 1px solid rgba(255,255,255,0.09);
   border-radius: 16px; margin-right: 16px; position: relative; transition: width 0.28s cubic-bezier(.4,0,.2,1); }
-.tt-side.is-collapsed { width: 68px; align-items: center; }
+.tt-side.is-collapsed { width: 68px; overflow-x: hidden; }
 
 .tt-logo { display: flex; align-items: center; gap: 8px; padding: 2px 4px 16px; }
 .tt-logo-mark { width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
@@ -1236,14 +1238,18 @@ body { background: #14121a; }
 .tt-icon-btn:hover { color: #EDEBF2; background: rgba(255,255,255,0.12); }
 .tt-icon-btn.is-on { color: #16141a; background: #E0BB3E; border-color: #E0BB3E; }
 
-.tt-member { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: none; background: none; color: #CFCBDA; border-radius: 9px; cursor: pointer; text-align: left; font-size: 13px; transition: all .2s ease; }
+.tt-member { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; overflow: visible; white-space: nowrap; border: none; background: none; color: #CFCBDA; border-radius: 9px; cursor: pointer; text-align: left; font-size: 13px; transition: all .2s ease; }
 .tt-member:hover { background: rgba(255,255,255,0.07); backdrop-filter: blur(6px); box-shadow: 0 10px 24px -8px var(--glow, transparent); transform: translateY(-1px); }
 .tt-member:focus { outline: none; } .tt-member:focus-visible { box-shadow: 0 0 0 2px var(--glow, #B39DDB); }
 .tt-member.is-active { background: linear-gradient(90deg, color-mix(in srgb, var(--glow, #ffffff) 26%, transparent), color-mix(in srgb, var(--glow, #ffffff) 6%, transparent)); color: #FFFFFF; font-weight: 600; box-shadow: 0 10px 24px -10px var(--glow, transparent); }
 .tt-member.is-active::before { content: ''; position: absolute; left: -6px; top: 22%; bottom: 22%; width: 3px; border-radius: 3px; background: var(--glow, #EDEBF2); box-shadow: 0 0 10px var(--glow, #EDEBF2); }
 .tt-member.is-active .tt-avatar { box-shadow: 0 0 0 2px #16141a, 0 0 0 3.5px var(--glow, #EDEBF2), 0 4px 12px -2px var(--glow, transparent); }
 .tt-member.is-active .tt-member-count { background: color-mix(in srgb, var(--glow, #ffffff) 35%, transparent); color: #fff; }
-.tt-side.is-collapsed .tt-member { justify-content: center; padding: 7px 0; }
+.tt-member-name, .tt-member-count { transition: opacity .2s ease .12s, max-width .28s cubic-bezier(.4,0,.2,1); max-width: 160px; }
+.tt-side.is-collapsed .tt-member-name, .tt-side.is-collapsed .tt-member-count { transition: opacity .12s ease, max-width .28s cubic-bezier(.4,0,.2,1); }
+.tt-side-head .tt-tag, .tt-side-actions { animation: ttFadeIn .25s ease .1s both; }
+.tt-side.is-collapsed .tt-member-name, .tt-side.is-collapsed .tt-member-count { opacity: 0; max-width: 0; padding: 0; overflow: hidden; }
+.tt-side.is-collapsed .tt-side-head { justify-content: center; }
 .tt-side.is-collapsed .tt-member.is-active, .tt-side.is-collapsed .tt-member:hover { background: none; box-shadow: none; transform: none; backdrop-filter: none; }
 .tt-side.is-collapsed .tt-member.is-active::before { left: -4px; }
 .tt-member-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1269,11 +1275,13 @@ body { background: #14121a; }
 .tt-empty-hint { color: #948FA0; font-size: 12px; padding: 6px 2px; }
 .tt-empty-big { padding: 40px 0; text-align: center; font-size: 14px; }
 
-.tt-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 4px 4px 4px 0; }
+.tt-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 4px 4px 4px 0; }
+.tt-main > .tt-header, .tt-main > .tt-notice { flex-shrink: 0; }
+.tt-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 4px 0 0; overscroll-behavior: contain; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
 .tt-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
-.tt-tabs { position: relative; display: flex; gap: 2px; background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.08); padding: 3px; border-radius: 10px; }
+.tt-tabs { position: relative; display: flex; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.08); padding: 3px; border-radius: 10px; }
 .tt-tabs-indicator { position: absolute; top: 3px; bottom: 3px; border-radius: 7px; background: linear-gradient(135deg, #8A73AD, #6E5B8A); box-shadow: 0 4px 14px rgba(138,115,173,0.45); transition: left .3s cubic-bezier(.4,0,.2,1), width .3s cubic-bezier(.4,0,.2,1); z-index: 0; }
-.tt-tabs button { position: relative; z-index: 1; border: none; background: none; padding: 7px 14px; border-radius: 7px; font-size: 13px; cursor: pointer; color: #B7B2C4; transition: color .2s ease; }
+.tt-tabs button { position: relative; z-index: 1; white-space: nowrap; flex-shrink: 0; border: none; background: none; padding: 7px 14px; border-radius: 7px; font-size: 13px; cursor: pointer; color: #B7B2C4; transition: color .2s ease; }
 .tt-tabs button.is-active { color: #FFFFFF; font-weight: 600; }
 .tt-week-badge { font-size: 11px; font-weight: 700; color: #B39DDB; background: rgba(139,115,173,0.12); border: 1px solid rgba(139,115,173,0.3); padding: 6px 12px; border-radius: 9px; white-space: nowrap; }
 .tt-header-actions { display: flex; gap: 8px; }
@@ -1283,6 +1291,7 @@ body { background: #14121a; }
 .tt-ghost-btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #EDEBF2; padding: 8px 14px; border-radius: 9px; font-size: 13px; cursor: pointer; backdrop-filter: blur(8px); }
 .tt-ghost-btn:hover { background: rgba(255,255,255,0.12); }
 
+@media (max-width: 640px) { .tt-page { padding: 12px; } .tt-week-badge { display: none; } .tt-header { margin-bottom: 10px; gap: 8px; } .tt-side { margin-right: 10px; } }
 .tt-notice { background: rgba(224,187,62,0.12); color: #E0BB3E; border: 1px solid rgba(224,187,62,0.3); padding: 8px 12px; border-radius: 9px; font-size: 12px; margin-bottom: 12px; backdrop-filter: blur(8px); }
 
 .tt-group-toggle { display: inline-flex; gap: 2px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); padding: 3px; border-radius: 8px; margin-bottom: 14px; }
@@ -1393,13 +1402,15 @@ body { background: #14121a; }
 .tt-ho-legend i.is-ho, .tt-ho-cell.is-ho { background: rgba(138,115,173,0.45); }
 .tt-ho-legend i.is-vac, .tt-ho-cell.is-vac { background: rgba(224,187,62,0.35); }
 .tt-ho-scroll { overflow-x: auto; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; }
-.tt-ho-grid { border-collapse: collapse; font-size: 12px; width: 100%; }
+.tt-ho-grid { border-collapse: separate; border-spacing: 0; font-size: 12px; width: 100%; }
 .tt-ho-grid th, .tt-ho-grid td { padding: 6px 4px; text-align: center; border-bottom: 1px solid rgba(255,255,255,0.06); min-width: 30px; }
 .tt-ho-grid th { color: #948FA0; font-weight: 600; font-size: 11px; }
 .tt-ho-grid th span { display: block; font-size: 9.5px; opacity: .7; }
 .tt-ho-grid .is-mon { border-left: 1px solid rgba(255,255,255,0.14); }
 .tt-ho-grid .is-today { box-shadow: inset 0 0 0 1px rgba(224,187,62,0.6); }
-.tt-ho-name { text-align: left !important; white-space: nowrap; padding-left: 12px !important; display: flex; align-items: center; gap: 6px; min-width: 150px; position: sticky; left: 0; background: #1c1720; z-index: 1; }
+.tt-ho-name { text-align: left !important; white-space: nowrap; padding-left: 12px !important; min-width: 150px; position: sticky; left: 0; z-index: 2; vertical-align: middle;
+  background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0) 60%), #221d28; box-shadow: inset -1px 0 0 rgba(255,255,255,0.1), 8px 0 14px -10px rgba(0,0,0,0.6); }
+.tt-ho-name .tt-avatar { display: inline-flex; vertical-align: middle; margin-right: 7px; }
 .tt-ho-cell { cursor: pointer; font-size: 10.5px; font-weight: 700; color: #EDEBF2; transition: background .15s ease; }
 .tt-ho-cell:hover { background: rgba(255,255,255,0.08); }
 .tt-ho-tot { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #B7B2C4; min-width: 52px !important; }
