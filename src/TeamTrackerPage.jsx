@@ -1244,6 +1244,8 @@ body { background: #14121a; }
 .tt-member.is-active .tt-avatar { box-shadow: 0 0 0 2px #16141a, 0 0 0 3.5px var(--glow, #EDEBF2), 0 4px 12px -2px var(--glow, transparent); }
 .tt-member.is-active .tt-member-count { background: color-mix(in srgb, var(--glow, #ffffff) 35%, transparent); color: #fff; }
 .tt-side.is-collapsed .tt-member { justify-content: center; padding: 7px 0; }
+.tt-side.is-collapsed .tt-member.is-active, .tt-side.is-collapsed .tt-member:hover { background: none; box-shadow: none; transform: none; backdrop-filter: none; }
+.tt-side.is-collapsed .tt-member.is-active::before { left: -4px; }
 .tt-member-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-member-count { font-size: 11px; background: rgba(255,255,255,0.1); padding: 1px 6px; border-radius: 10px; }
 
@@ -1370,6 +1372,7 @@ body { background: #14121a; }
 .tt-recap-line { display: flex; gap: 8px; align-items: flex-start; }
 .tt-recap-line-main { display: flex; flex-direction: column; min-width: 0; }
 .tt-recap-line-title { font-size: 13px; overflow-wrap: anywhere; }
+.tt-recap-line-main .tt-tag { overflow-wrap: anywhere; }
 .tt-recap-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .tt-recap-chips span { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(111,207,151,0.14); color: #A8E6C1; }
 .tt-recap-chips.is-bad span { background: rgba(229,115,115,0.15); color: #F2B8B8; }
