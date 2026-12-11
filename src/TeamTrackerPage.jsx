@@ -1278,6 +1278,11 @@ body { background: #14121a; }
 .tt-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 4px 4px 4px 0; }
 .tt-main > .tt-header, .tt-main > .tt-notice { flex-shrink: 0; }
 .tt-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 4px 0 0; overscroll-behavior: contain; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
+.tt-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color .3s; }
+.tt-scroll:hover { scrollbar-color: rgba(255,255,255,0.16) transparent; }
+.tt-scroll::-webkit-scrollbar { width: 6px; } .tt-scroll::-webkit-scrollbar-track { background: transparent; }
+.tt-scroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; } .tt-scroll:hover::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); }
+@media (hover: none) { .tt-scroll { scrollbar-width: none; } .tt-scroll::-webkit-scrollbar { display: none; } }
 .tt-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
 .tt-tabs { position: relative; display: flex; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.08); padding: 3px; border-radius: 10px; }
 .tt-tabs-indicator { position: absolute; top: 3px; bottom: 3px; border-radius: 7px; background: linear-gradient(135deg, #8A73AD, #6E5B8A); box-shadow: 0 4px 14px rgba(138,115,173,0.45); transition: left .3s cubic-bezier(.4,0,.2,1), width .3s cubic-bezier(.4,0,.2,1); z-index: 0; }
