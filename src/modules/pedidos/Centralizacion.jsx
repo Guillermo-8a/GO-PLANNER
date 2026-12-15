@@ -2,9 +2,25 @@
 // Datos: Apps Script (bq/centralizacion/Code.gs) que corre BigQuery con el usuario de Mems y publica JSON
 // { actualizado, fcst: [[...]], flujo: [[head], ...rows] }. Solo lectura: nadie sube CSV.
 import { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Lock, Search, Download, ChevronDown, Factory, Warehouse, Truck, Store, ClipboardList, Target, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Lock, Unlock, Upload, Search, Download, ChevronDown, Factory, Warehouse, Truck, Store, ClipboardList, Target, AlertTriangle } from 'lucide-react';
 
-export const CENTRAL_URL = ''; // ← URL /exec del Apps Script de Centralización
+import { kvLoadAll, kvSet } from '../../TeamTrackerPage';
+import FCST_BASE from './fcst_ss27.json';
+
+// Se guarda en el mismo almacén del Team Tracker (Apps Script) bajo esta llave; se edita con el PIN del Team Tracker.
+const KEY = 'centralizacion';
+const csvRows = (txt) => {
+  const out = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) { if (ch === '"' && txt[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(cur); out.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); out.push(row); }
+  return out.filter((r) => r.some((c) => c.trim()));
+};
 
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const MES_RX = /^(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)/i;
@@ -124,11 +140,38 @@ export default function Centralizacion({ t, isDark }) {
   const [own, setOwn] = useState('');
   const [open, setOpen] = useState('');
 
+  const [pin, setPin] = useState(null);
+  const [admin, setAdmin] = useState(false);
   const cargar = async () => {
-    if (!CENTRAL_URL) return;
     setBusy(true); setErr('');
-    try { const r = await fetch(CENTRAL_URL); if (!r.ok) throw new Error(`HTTP ${r.status}`); setRaw(await r.json()); }
-    catch (e) { setErr(`No se pudo leer el Apps Script: ${e.message}`); }
+    try {
+      const all = await kvLoadAll(); setPin(all['admin-pin'] || null);
+      let d = null; try { d = all[KEY] ? JSON.parse(all[KEY]) : null; } catch { d = null; }
+      setRaw({ actualizado: null, flujo: [], ...d, fcst: d?.fcst?.length ? d.fcst : FCST_BASE });
+    } catch (e) { setErr(`No se pudieron leer los datos: ${e.message}`); setRaw((r) => r || { actualizado: null, fcst: FCST_BASE, flujo: [] }); }
+    setBusy(false);
+  };
+  const candado = () => {
+    if (admin) return setAdmin(false);
+    const v = window.prompt('PIN de edición (el mismo del Team Tracker):');
+    if (v == null) return;
+    if (pin && v.trim() === pin) setAdmin(true); else setErr(pin ? 'PIN incorrecto.' : 'Primero crea el PIN en Team Tracker.');
+  };
+  // Sube el CSV del query (q_centralizacion.sql) y/o el CSV del FCST; se publica para todos.
+  const subir = async (files) => {
+    setBusy(true); setErr('');
+    try {
+      const next = { ...raw };
+      for (const f of files) {
+        const rows = csvRows((await f.text()).replace(/^\ufeff/, ''));
+        if (rows.some((r) => r.some((c) => /modelo proveedor/i.test(c)))) next.fcst = rows;
+        else if (rows[0]?.includes('OC') && rows[0]?.includes('MODELO')) next.flujo = rows;
+        else throw new Error(`${f.name}: no parece ni el FCST ni el resultado de q_centralizacion.sql`);
+      }
+      next.actualizado = new Date().toISOString();
+      await kvSet(KEY, JSON.stringify(next));
+      setRaw(next);
+    } catch (e) { setErr(`No se pudo publicar: ${e.message}`); }
     setBusy(false);
   };
   useEffect(() => { cargar(); }, []);
@@ -144,13 +187,6 @@ export default function Centralizacion({ t, isDark }) {
   const card = `rounded-2xl border ${t.card}`;
   const muted = t.textMuted;
 
-  if (!CENTRAL_URL) return (
-    <div className={`${card} p-8 text-center`}>
-      <ClipboardList size={36} className={`mx-auto mb-3 ${muted}`} />
-      <p className={`font-black ${t.text}`}>Centralización aún no está conectada</p>
-      <p className={`text-xs mt-1 ${muted}`}>Falta pegar la URL del Apps Script en <code>CENTRAL_URL</code> (src/modules/pedidos/Centralizacion.jsx).</p>
-    </div>
-  );
   if (!A) return <div className={`${card} p-10 text-center text-sm font-bold animate-pulse ${muted}`}>{err || 'Cargando centralización…'}</div>;
 
   const T = mods.reduce((a, m) => { ['fEnt', 'ped', 'rec', 'asig', 'sal', 'tie'].forEach((k) => { a[k] = (a[k] || 0) + m[k]; }); return a; }, {});
@@ -194,9 +230,12 @@ export default function Centralizacion({ t, isDark }) {
             <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border ${t.input}`}><Search size={13} className={muted} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Modelo, proveedor…" className="bg-transparent outline-none text-xs w-36" /></div>
             <select value={fSec} onChange={(e) => setFSec(e.target.value)} className={`px-3 py-1.5 rounded-lg border text-xs font-bold ${t.input}`}><option value="">Todas las secciones</option>{secs.map((s) => <option key={s}>{s}</option>)}</select>
             <button onClick={cargar} className={`p-2 rounded-lg ${t.btnGhost}`} title="Volver a leer"><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /></button>
+            {admin && <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer ${t.btn}`} title="CSV de q_centralizacion.sql y/o CSV del FCST"><Upload size={13} /> Publicar CSV<input type="file" accept=".csv" multiple hidden onChange={(e) => { subir([...e.target.files]); e.target.value = ''; }} /></label>}
+            <button onClick={candado} className={`p-2 rounded-lg ${t.btnGhost}`} title={admin ? 'Salir de edición' : 'Editar (PIN)'}>{admin ? <Unlock size={14} className="text-amber-400" /> : <Lock size={14} />}</button>
           </div>
         </div>
         {err && <div className="mt-3 text-xs text-rose-400">{err}</div>}
+        {!raw.flujo?.length && <div className="mt-3 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs">Aún no hay flujo de SAP publicado: se muestra solo el FCST. Para publicarlo: corre <b>q_centralizacion.sql</b> en BigQuery, descarga el CSV y súbelo con el candado 🔒 → Publicar CSV.</div>}
       </div>
 
       {/* Flujo */}

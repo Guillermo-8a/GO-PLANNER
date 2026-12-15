@@ -214,7 +214,7 @@ const CHUNK_TAG = '__CHUNKS__:';
 const slotInUse = {};
 // Guardados en curso: mientras haya uno (o acabe de terminar) el refresco automático no pisa lo local.
 const kvSync = { pending: 0, lastDone: 0 };
-async function kvLoadAll() {
+export async function kvLoadAll() {
   const res = await fetch(APPS_SCRIPT_URL);
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const all = await res.json();
@@ -252,7 +252,7 @@ async function kvWrite(key, value) {
 }
 // Los guardados van en fila (uno detrás de otro) para que dos cambios rápidos no se encimen.
 let kvQueue = Promise.resolve();
-function kvSet(key, value) {
+export function kvSet(key, value) {
   kvSync.pending++;
   const job = kvQueue.then(() => kvWrite(key, value));
   kvQueue = job.catch(() => {});
