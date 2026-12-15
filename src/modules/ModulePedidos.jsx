@@ -9,6 +9,7 @@ import { lazy, Suspense } from 'react';
 import FilterMenu, { FilterSection } from '../components/FilterMenu';
 import MS from '../components/MultiSelect';
 import { siteOfKey } from './pedidos/layout';
+import Centralizacion from './pedidos/Centralizacion';
 const Scene3D = lazy(() => import('./pedidos/Scene3D').then(m => { try { sessionStorage.removeItem('gop_chunk_r'); } catch {} return m; }).catch(e => {
   try { if (!sessionStorage.getItem('gop_chunk_r')) { sessionStorage.setItem('gop_chunk_r', '1'); location.reload(); return new Promise(() => {}); } } catch {}
   throw e;
@@ -849,10 +850,10 @@ export default function ModulePedidos({ t, isDark, navIcon, navLabel, navDesc })
       {aviso && <div className="mb-4 px-4 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-500 text-xs">{aviso}</div>}
 
       <div className={`inline-flex p-1 rounded-xl border mb-4 ${t.cardInner}`}>
-        {[['rastreo', 'Rastreo'], ['resumen', 'Resumen ejecutivo'], ['validador', `Validador${validador.length ? ` · ${validador.length}` : ''}`]].map(([k, l]) => (
+        {[['rastreo', 'Rastreo'], ['resumen', 'Resumen ejecutivo'], ['validador', `Validador${validador.length ? ` · ${validador.length}` : ''}`], ['centralizacion', 'Centralización']].map(([k, l]) => (
           <button key={k} onClick={() => setPTab(k)} className={`px-4 py-1.5 rounded-lg text-xs font-black transition-all ${pTab === k ? (isDark ? 'bg-violet-600 text-white' : 'bg-violet-600 text-white') : t.textMuted}`}>{l}</button>))}
       </div>
-      {pTab === 'resumen' ? ResumenCompra() : pTab === 'validador' ? Validador() : !ev.length && cargando ? (
+      {pTab === 'centralizacion' ? <Centralizacion t={t} isDark={isDark} /> : pTab === 'resumen' ? ResumenCompra() : pTab === 'validador' ? Validador() : !ev.length && cargando ? (
         <div className={`rounded-2xl border p-10 text-center text-sm font-bold animate-pulse ${t.card} ${t.textMuted}`}>Cargando pedidos guardados…</div>
       ) : !ev.length ? (
         <div className={`rounded-2xl border p-10 text-center ${t.card}`}>
