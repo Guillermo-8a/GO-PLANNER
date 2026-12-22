@@ -6,7 +6,9 @@ import {
   Search, Calendar, Filter, CheckCircle2, AlertCircle, Upload, Download,
   Settings, FileText, Table
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { bestForecast } from '../utils/fcstEngine';
+import { ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 
 // Números de CSV: "1,234.5" → 1234.5 (antes Number('1,234') daba NaN → 0)
 const toNum = (v) => parseFloat(String(v ?? '').replace(/[^0-9.-]+/g, '')) || 0;
@@ -799,6 +801,13 @@ export default function App() {
         return Object.values(summary).sort((a, b) => b.totalComprar - a.totalComprar);
     }, [enrichedData]);
 
+    // Forecast puro por periodo (sin inventario): suma de todo el filtro actual
+    const fcstSerie = useMemo(() => {
+        const m = {};
+        enrichedData.forEach(row => (row.relevantPeriods || []).forEach(p => { m[p.period] = (m[p.period] || 0) + (p.fcst || 0); }));
+        return windowPeriods.map(w => ({ name: perLabel(w.p, w.wrapped), fcst: Math.round(m[w.p] || 0) }));
+    }, [enrichedData, windowPeriods]);
+
     const periodColumnsArray = useMemo(() => {
         return windowPeriods.map(w => w.p);
     }, [windowPeriods]);
@@ -873,6 +882,31 @@ export default function App() {
             }
         });
         downloadCSV(buildFilename('Regular'), csvRows);
+    };
+
+    // Excel: forecast puro (unidades de venta, sin inventario) por SKU × periodo, de todo el filtro actual
+    const handleExportFcstExcel = () => {
+        const bySku = {};
+        enrichedData.forEach(row => {
+            const o = bySku[row.sku] || (bySku[row.sku] = { SKU: row.sku, Marca: row.marca, Nombre: row.sku_nombre, per: {} });
+            (row.relevantPeriods || []).forEach(p => { o.per[p.period] = (o.per[p.period] || 0) + (p.fcst || 0); });
+        });
+        const labels = windowPeriods.map(w => ({ p: w.p, l: perLabel(w.p, w.wrapped) }));
+        const rows = Object.values(bySku).map(o => {
+            const r = { SKU: o.SKU, Marca: o.Marca, Nombre: o.Nombre };
+            let t = 0;
+            labels.forEach(({ p, l }) => { const v = Math.round(o.per[p] || 0); r[l] = v; t += v; });
+            r['Total'] = t;
+            return r;
+        }).sort((a, b) => b.Total - a.Total);
+        if (!rows.length) return;
+        const tot = { SKU: 'TOTAL', Marca: '', Nombre: '' };
+        labels.forEach(({ l }) => { tot[l] = rows.reduce((a, r) => a + r[l], 0); });
+        tot.Total = rows.reduce((a, r) => a + r.Total, 0);
+        const ws = XLSX.utils.json_to_sheet([...rows, tot]);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'FCST unidades');
+        XLSX.writeFile(wb, buildFilename('FCST_Unidades').replace(/\.csv$/, '.xlsx'));
     };
 
     const handleExportSkuPeriod = () => {
@@ -1069,6 +1103,11 @@ export default function App() {
                                 <option value="RA">Resurtido Automático (RA)</option>
                                 <option value="CU">Compra Única (Promedio + Tend. 3M)</option>
                             </select>
+                        </div>
+
+                        <div className="flex items-center gap-2 border-r border-gray-200 dark:border-[#333] pr-4">
+                            <label className="text-xs text-gray-500 dark:text-gray-400">{nPer <= 12 ? 'Meses' : 'Semanas'} a pronosticar:</label>
+                            <input type="number" min="1" max={nPer * 2 - periodStart + 1} value={periodEnd - periodStart + 1} onChange={e => { const n = Math.max(1, Math.min(Number(e.target.value) || 1, nPer * 2 - periodStart + 1)); setPeriodEnd(periodStart + n - 1); }} className="bg-gray-50 dark:bg-[#1c1720] border border-gray-300 dark:border-[#333] text-gray-900 dark:text-white text-xs font-bold rounded-lg px-2 py-1 w-16 text-center outline-none focus:border-purple-500 transition-colors" />
                         </div>
 
                         <div className="flex items-center gap-2">
@@ -1530,6 +1569,26 @@ export default function App() {
                                     </div>
                                 )) : <span className="text-xs text-gray-500">N/D</span>}
                             </div>
+                        </div>
+                    </div>
+
+                    {/* FORECAST PURO POR PERIODO (sin inventario) */}
+                    <div className="bg-white border border-gray-200 dark:bg-white/[0.045] dark:backdrop-blur-xl dark:border-white/10 shadow-sm dark:shadow-none rounded-xl p-4 mb-6 transition-colors">
+                        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                            <h3 className="text-xs text-gray-500 dark:text-gray-400 uppercase font-semibold flex items-center gap-1.5"><TrendingUp className="w-4 h-4 text-purple-500" /> Forecast por {nPer <= 12 ? 'mes' : 'semana'} (sin inventario) · {fcstSerie.reduce((a, d) => a + d.fcst, 0).toLocaleString()} pzs</h3>
+                            <button onClick={handleExportFcstExcel} title="Excel: forecast en unidades por SKU y periodo (solo venta, sin inventario)" className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-purple-600 hover:bg-purple-700 text-white"><Download className="w-3.5 h-3.5" /> Excel</button>
+                        </div>
+                        <div className="h-[260px] w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <ComposedChart data={fcstSerie} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="#8884" />
+                                    <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#9ca3af' }} interval="preserveStartEnd" />
+                                    <YAxis tick={{ fontSize: 10, fill: '#9ca3af' }} width={45} />
+                                    <Tooltip contentStyle={{ background: '#1c1720', border: '1px solid #333', fontSize: 12 }} formatter={(v) => [v.toLocaleString() + ' pzs', 'Forecast']} />
+                                    <Bar dataKey="fcst" fill="#a78bfa" fillOpacity={0.35} radius={[3, 3, 0, 0]} />
+                                    <Line type="monotone" dataKey="fcst" stroke="#a78bfa" strokeWidth={2} dot={false} />
+                                </ComposedChart>
+                            </ResponsiveContainer>
                         </div>
                     </div>
 
