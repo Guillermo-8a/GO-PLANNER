@@ -33,6 +33,7 @@ const OWN = {
   o9: { l: 'O9', c: '#F472B6' },
 };
 
+const K = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''); // SAP guarda el modelo sin guiones
 const N = (x) => { const v = +String(x ?? '').replace(/,/g, ''); return Number.isFinite(v) ? v : 0; };
 // FCST viene con miles mezclados: "5.622" = 5622, "3,262" = 3262, "4.6284" = 4628.4
 const NF = (x) => {
@@ -66,9 +67,9 @@ function analiza(fcst, flujo) {
   const [h, ...rs] = flujo.length ? flujo : [[]];
   const rows = rs.map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]])));
   const byM = {};
-  fcst.forEach((f) => { byM[f.modelo] = { ...f, ocs: {} }; });
+  fcst.forEach((f) => { byM[K(f.modelo)] = { ...f, ocs: {} }; });
   rows.forEach((r) => {
-    const m = byM[r.MODELO] || (byM[r.MODELO] = { modelo: r.MODELO, secD: r.SECCION, goaD: r.GOA, ent: {}, sal: {}, ocs: {}, fueraFcst: true });
+    const m = byM[K(r.MODELO)] || (byM[K(r.MODELO)] = { modelo: r.MODELO, secD: r.SECCION, goaD: r.GOA, ent: {}, sal: {}, ocs: {}, fueraFcst: true });
     const o = m.ocs[r.OC] || (m.ocs[r.OC] = { ...r, tiendas: [] });
     if (r.TIENDA) o.tiendas.push(r);
   });
