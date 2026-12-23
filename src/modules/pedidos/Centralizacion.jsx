@@ -158,7 +158,7 @@ export default function Centralizacion({ t, isDark }) {
   const cargar = async () => {
     setBusy(true); setErr('');
     try {
-      const all = await kvLoadAll(); setPin(all['admin-pin'] || null);
+      const all = await kvLoadAll(); setPin(all['admin-pin'] != null && all['admin-pin'] !== '' ? String(all['admin-pin']) : null); // el Sheet guarda el PIN como número
       let d = null; try { d = all[KEY] ? JSON.parse(all[KEY]) : null; } catch { d = null; }
       setRaw({ actualizado: null, ...d, flujo: typeof d?.flujo === 'string' ? csvRows(d.flujo) : d?.flujo || [], fcst: d?.fcst?.length ? d.fcst : FCST_BASE });
     } catch (e) { setErr(`No se pudieron leer los datos: ${e.message}`); setRaw((r) => r || { actualizado: null, fcst: FCST_BASE, flujo: [] }); }
