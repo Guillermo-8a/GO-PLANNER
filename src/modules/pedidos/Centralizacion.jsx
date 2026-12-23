@@ -179,14 +179,23 @@ function bodega(rows, zonas) {
   const sem = {}, lotes = [], vel = [];
   const S = (d) => { const k = +lunes(d); return (sem[k] ||= { k, ent: 0, sal: 0 }); };
   let parado = 0, valor = 0, pzsDias = 0, anticipado = 0;
+  // Pendiente de recibir (OC viva sin recibo) = en producción o en camino
+  const prod = { NACIONAL: { pzs: 0, ocs: 0, vencidas: 0 }, IMPORTACION: { pzs: 0, ocs: 0, vencidas: 0 }, recibido: 0 };
+  const dest = {};
   Object.values(g).forEach((rs) => {
     const o = rs[0], rec = N(o.PZS_REC_CEDIS), dc = dia(o.DT_CEDIS);
+    prod.recibido += rec;
+    if (!rec) {
+      const p = prod[o.TIPO === 'IMPORTACION' ? 'IMPORTACION' : 'NACIONAL'], q = N(o.PZS_PEDIDAS), c = dia(o.COMPROMISO);
+      p.pzs += q; p.ocs += 1; if (c && c < hoy) p.vencidas += q;
+    }
     if (!rec || !dc) return;
     let salTot = 0, salZ = 0, pendZ = 0;
     rs.forEach((t) => {
       const q = Math.max(N(t.PZS_SALIDA), N(t.PZS_TIENDA)); salTot += q;
       if (zonas.size && !zonas.has(t.ZONA)) return;
-      salZ += q; pendZ += Math.max(0, N(t.PZS_ASIG) - q);
+      const pend = Math.max(0, N(t.PZS_ASIG) - q); salZ += q; pendZ += pend;
+      if (t.TIENDA) { const z = (dest[t.ZONA || 'Sin zona'] ||= { zona: t.ZONA || 'Sin zona', sal: 0, pend: 0 }); z.sal += q; z.pend += pend; }
       const ds = dia(t.DT_SALIDA || t.DT_TIENDA);
       if (q && ds) { vel.push([Math.max(0, dd(dc, ds)), q]); S(ds).sal += q; }
     });
@@ -210,7 +219,7 @@ function bodega(rows, zonas) {
   const ult4 = semanas.slice(-5, -1) // 4 semanas completas; la actual va a medias
     .reduce((a, w) => a + w.sal, 0) / 4;
   return {
-    lotes: lotes.sort((a, b) => b.dias - a.dias), parado, valor, anticipado, dias: parado ? pzsDias / parado : null,
+    prod, destinos: Object.values(dest).sort((a, b) => b.sal + b.pend - a.sal - a.pend).slice(0, 3), lotes: lotes.sort((a, b) => b.dias - a.dias), parado, valor, anticipado, dias: parado ? pzsDias / parado : null,
     mediana, rapido: salidas ? vel.reduce((a, v) => a + (v[0] <= XD ? v[1] : 0), 0) / salidas : null,
     ult4, semanas: semanas.slice(-20), edades: EDADES.map((e) => ({ ...e, pzs: lotes.reduce((a, l) => a + (edad(l.dias) === e ? l.pzs : 0), 0) })),
   };
@@ -222,6 +231,7 @@ export default function Centralizacion({ t, isDark }) {
   const [busy, setBusy] = useState(false);
   const [F, setF] = useState({});
   const [q, setQ] = useState('');
+  const [orden, setOrden] = useState('pzs');
   const [own, setOwn] = useState('');
   const [open, setOpen] = useState('');
 
@@ -289,7 +299,7 @@ export default function Centralizacion({ t, isDark }) {
   const opciones = (k) => (base ? [...new Set(base.items.filter((r) => pasa(r, k)).map((r) => r[k]).filter(Boolean))].sort() : []);
   const mods = A ? A.modelos.slice().sort((a, b) => b.rec - a.rec || b.fEnt - a.fEnt) : [];
   const hall = A ? A.hallazgos : [];
-  const porModelo = Object.values((B?.lotes || []).reduce((m, l) => { const x = (m[l.modelo] ||= { modelo: l.modelo, pzs: 0, dias: 0 }); x.dias = Math.round((x.dias * x.pzs + l.dias * l.pzs) / (x.pzs + l.pzs)); x.pzs += l.pzs; return m; }, {})).sort((a, b) => b.pzs - a.pzs);
+  const porModelo = Object.values((B?.lotes || []).reduce((m, l) => { const x = (m[l.modelo] ||= { modelo: l.modelo, pzs: 0, dias: 0 }); x.dias = Math.round((x.dias * x.pzs + l.dias * l.pzs) / (x.pzs + l.pzs)); x.pzs += l.pzs; return m; }, {})).sort((a, b) => b[orden] - a[orden] || b.pzs - a.pzs);
   const paradoDe = Object.fromEntries(porModelo.map((x) => [K(x.modelo), x]));
 
   const card = `rounded-2xl border ${t.card}`;
@@ -342,7 +352,7 @@ export default function Centralizacion({ t, isDark }) {
           [`Sale en ≤ ${XD} días`, B.rapido != null ? `${Math.round(B.rapido * 100)}%` : '—', 'de las pzs ya salidas', '#34D399'],
           ['Ritmo de salida', `${fmt(B.ult4)} pzs`, B.ult4 ? `por semana · ${(B.parado / B.ult4).toFixed(1)} sem de inventario` : 'por semana (últ. 4)', '#A78BFA'],
         ].map(([l, v, sub, c]) => (
-          <div key={l} className={`${card} p-4`} style={{ borderTop: `3px solid ${c}` }}>
+          <div key={l} className={`${card} p-4 text-center`} style={{ borderTop: `3px solid ${c}` }}>
             <div className={`text-[10px] font-black uppercase ${muted}`}>{l}</div>
             <div className={`text-2xl font-black ${t.text}`}>{v}</div>
             <div className={`text-[10px] ${muted}`}>{sub}</div>
@@ -351,13 +361,17 @@ export default function Centralizacion({ t, isDark }) {
       </div>
       {B.anticipado > 0 && <div className="px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-500 text-xs"><b>{fmt(B.anticipado)} pzs</b> de lo parado llegaron antes de su fecha compromiso (mercancía de temporada adelantada).</div>}
 
-      {/* Bodega 3D + qué está parado */}
+      {/* Bodega 3D */}
+      <div className={`${card} overflow-hidden`}>
+        <Bodega3D lotes={B.lotes} prod={B.prod} tiendas={B.destinos} saliendo={B.ult4 > 0} isDark={isDark} onPick={(m) => setF((p) => ({ ...p, MODELO: [m] }))} />
+      </div>
+
       <div className="grid lg:grid-cols-5 gap-4">
-        <div className={`${card} overflow-hidden lg:col-span-3 min-w-0`}>
-          <Bodega3D lotes={B.lotes} saliendo={B.ult4 > 0} isDark={isDark} onPick={(m) => setF((p) => ({ ...p, MODELO: [m] }))} />
-        </div>
         <div className={`${card} p-5 lg:col-span-2 min-w-0`}>
-          <div className={`text-sm font-black ${t.text}`}>Parado por antigüedad</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className={`text-sm font-black ${t.text}`}>Parado por antigüedad</div>
+            <div className="flex gap-1">{[['pzs', 'Piezas ↓'], ['dias', 'Días ↓']].map(([k, l]) => <button key={k} onClick={() => setOrden(k)} className={`px-2 py-1 rounded-lg text-[10px] font-black ${orden === k ? t.toggleActive : muted}`}>{l}</button>)}</div>
+          </div>
           <div className="flex h-3 rounded-full overflow-hidden mt-3 bg-white/10">{B.edades.map((e) => <div key={e.l} title={`${e.l}: ${fmt(e.pzs)}`} style={{ width: `${B.parado ? (e.pzs / B.parado) * 100 : 0}%`, background: e.c }} />)}</div>
           <div className="grid grid-cols-5 gap-1 mt-2 text-center">{B.edades.map((e) => <div key={e.l}><div className="text-[10px] font-bold" style={{ color: e.c }}>{e.l}</div><div className={`text-xs font-black ${t.text}`}>{fmt(e.pzs)}</div></div>)}</div>
           <div className="mt-4 space-y-1.5 max-h-72 overflow-auto pr-1">
@@ -371,22 +385,38 @@ export default function Centralizacion({ t, isDark }) {
             ))}
           </div>
         </div>
-      </div>
-
       {/* Entradas vs salidas */}
-      <div className={`${card} p-5`}>
+      <div className={`${card} p-5 lg:col-span-3 min-w-0 flex flex-col`}>
         <div className={`text-sm font-black ${t.text}`}>Entradas, salidas e inventario por semana</div>
         <div className="flex gap-3 mt-1 text-[10px] font-bold">{[['Entra', '#E0BB3E'], ['Sale', '#38BDF8'], ['Queda en bodega', '#A78BFA']].map(([l, c]) => <span key={l} className={`flex items-center gap-1 ${muted}`}><i className="w-2.5 h-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
-        <div className="flex items-end gap-2 h-44 mt-3 overflow-x-auto">
+        <div className="flex gap-2 flex-1 min-h-[200px] mt-3 overflow-x-auto">
           {B.semanas.map((w) => {
             const max = Math.max(1, ...B.semanas.flatMap((x) => [x.ent, x.sal, x.stock]));
             return (
-              <div key={w.k} className="flex-1 min-w-[34px] flex flex-col items-center gap-1" title={`Entra ${fmt(w.ent)} · Sale ${fmt(w.sal)} · Queda ${fmt(w.stock)}`}>
-                <div className="flex items-end gap-0.5 h-36">{[[w.ent, '#E0BB3E'], [w.sal, '#38BDF8'], [w.stock, '#A78BFA']].map(([v, c]) => <div key={c} className="w-2 rounded-t" style={{ height: `${v ? Math.max(2, (v / max) * 100) : 0}%`, background: c }} />)}</div>
+              <div key={w.k} className="flex-1 min-w-[34px] flex flex-col items-center gap-1 h-full" title={`Entra ${fmt(w.ent)} · Sale ${fmt(w.sal)} · Queda ${fmt(w.stock)}`}>
+                <div className="flex items-end gap-0.5 flex-1">{[[w.ent, '#E0BB3E'], [w.sal, '#38BDF8'], [w.stock, '#A78BFA']].map(([v, c]) => <div key={c} className="w-2 rounded-t" style={{ height: `${v ? Math.max(2, (v / max) * 100) : 0}%`, background: c }} />)}</div>
                 <div className={`text-[9px] whitespace-nowrap ${muted}`}>{fd(new Date(w.k).toISOString())}</div>
               </div>
             );
           })}
+        </div>
+      </div>
+      </div>
+
+      {/* Modelos */}
+      <div className={`${card} overflow-hidden`}>
+        <div className={`px-5 py-3 text-sm font-black ${t.text}`}>Modelos · {mods.length}</div>
+        <div className="overflow-auto max-h-[60vh]">
+          <table className="w-full text-xs">
+            <thead className="sticky top-0 z-10"><tr className={`${t.tableHead} border-y text-[10px] uppercase`} style={{ background: isDark ? '#221d2a' : '#f9fafb' }}>
+              {['', 'Modelo', 'Sección / GOA', 'Proveedor', 'FCST ent.', 'Pedido', 'CEDIS', 'Salido', 'Tienda', 'Parado', 'Antigüedad', 'Lead time real', 'Días CEDIS', 'Frecuencia salida', 'Cumple fecha', 'O9'].map((c) => <th key={c} className="px-3 py-2 text-left font-black whitespace-nowrap">{c}</th>)}
+            </tr></thead>
+            <tbody>
+              {mods.map((m) => (
+                <Fila key={m.modelo} m={m} p0={paradoDe[K(m.modelo)]} t={t} open={open === m.modelo} onClick={() => setOpen(open === m.modelo ? '' : m.modelo)} />
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -414,23 +444,6 @@ export default function Centralizacion({ t, isDark }) {
             </div>
           ))}
           {!hallV.length && <div className={`text-xs py-3 ${muted}`}>Sin hallazgos.</div>}
-        </div>
-      </div>
-
-      {/* Modelos */}
-      <div className={`${card} overflow-hidden`}>
-        <div className={`px-5 py-3 text-sm font-black ${t.text}`}>Modelos · {mods.length}</div>
-        <div className="overflow-auto max-h-[60vh]">
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 z-10"><tr className={`${t.tableHead} border-y text-[10px] uppercase`} style={{ background: isDark ? '#221d2a' : '#f9fafb' }}>
-              {['', 'Modelo', 'Sección / GOA', 'Proveedor', 'FCST ent.', 'Pedido', 'CEDIS', 'Salido', 'Tienda', 'Parado', 'Antigüedad', 'Lead time real', 'Días CEDIS', 'Frecuencia salida', 'Cumple fecha', 'O9'].map((c) => <th key={c} className="px-3 py-2 text-left font-black whitespace-nowrap">{c}</th>)}
-            </tr></thead>
-            <tbody>
-              {mods.map((m) => (
-                <Fila key={m.modelo} m={m} p0={paradoDe[K(m.modelo)]} t={t} open={open === m.modelo} onClick={() => setOpen(open === m.modelo ? '' : m.modelo)} />
-              ))}
-            </tbody>
-          </table>
         </div>
       </div>
     </div>

@@ -17,9 +17,9 @@ import { N, SITES, paths, roadsFor, pathAt, pathLen, zonaPos, ciudadPos } from '
 const TIPO_C = { IMP: '#14B8A6', NAC: '#3B82F6', DIR: '#F59E0B' };
 const fmtN = (v) => Math.round(v || 0).toLocaleString('es-MX');
 const fk = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${(v / 1e3).toFixed(0)}k` : fmtN(v));
-const W = (x, y, z = 0) => new THREE.Vector3(x, z, y); // mundo (x, y, z) → three (x, z, y)
+export const W = (x, y, z = 0) => new THREE.Vector3(x, z, y); // mundo (x, y, z) → three (x, z, y)
 
-const PALETTE = {
+export const PALETTE = {
   dark: { bg: '#15111C', plate: '#2A2238', grass: '#24382D', grass2: '#284033', road: '#383149', line: '#9A92B4', pad: '#2B2439', padLine: '#E0BB3E', water: '#1B4466', wall: '#EAE7F2', wall2: '#D9D4E6', roofA: '#6D4FD8', roofX: '#8B6CF6', tree: '#46A86C', hemi: 0.65, sun: 2.3, glass: '#F5D06B', text: '#EDEBF2', sub: '#A9A2B8', card: 'rgba(30,24,41,0.92)', cardB: '#3E3555' },
   light: { bg: '#E7EDF7', plate: '#F4F6FB', grass: '#D5E8CD', grass2: '#CBE2C2', road: '#C6D0E0', line: '#FFFFFF', pad: '#E4E9F2', padLine: '#F2B705', water: '#8FC3EC', wall: '#FFFFFF', wall2: '#EEF2F8', roofA: '#2F6BE8', roofX: '#7C5CF0', tree: '#5DBB7A', hemi: 0.65, sun: 2.2, glass: '#BFD9F7', text: '#1E2A44', sub: '#5B6680', card: 'rgba(255,255,255,0.95)', cardB: '#D5DDEB' },
 };
@@ -27,12 +27,12 @@ const PALETTE = {
 // ── Caché de geometrías / materiales / texturas ─────────────────────────────
 const cache = new Map();
 const memo = (k, f) => { if (!cache.has(k)) cache.set(k, f()); return cache.get(k); };
-const mat = (color, o = {}) => memo(`m:${color}:${JSON.stringify(o)}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.04, ...o })); // (bumpMap de grano descartado: genera NaN y cuadros negros con el bloom)
-const rbox = (w, h, d, r = 0.05) => memo(`rb:${w}:${h}:${d}:${r}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.2, h / 2.2, d / 2.2)));
+export const mat = (color, o = {}) => memo(`m:${color}:${JSON.stringify(o)}`, () => new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.04, ...o })); // (bumpMap de grano descartado: genera NaN y cuadros negros con el bloom)
+export const rbox = (w, h, d, r = 0.05) => memo(`rb:${w}:${h}:${d}:${r}`, () => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.2, h / 2.2, d / 2.2)));
 const canvasTex = (k, w, h, draw) => memo(`t:${k}`, () => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t; });
 const stripes = (base, line, n, vertical = true) => canvasTex(`st:${base}:${line}:${n}:${vertical}`, 256, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); g.fillStyle = line; for (let i = 0; i < n; i++) { if (vertical) g.fillRect((i * w) / n, 0, w / n / 2.8, h); else g.fillRect(0, (i * h) / n, w, h / n / 3.5); } });
 const cartonTex = (alert) => canvasTex(`carton:${alert}`, 128, 128, (g) => { g.fillStyle = alert ? '#F08A8A' : '#D9A86A'; g.fillRect(0, 0, 128, 128); g.fillStyle = alert ? '#C25E5E' : '#B9874A'; g.fillRect(54, 0, 20, 128); g.strokeStyle = 'rgba(0,0,0,0.12)'; g.lineWidth = 3; g.strokeRect(2, 2, 124, 124); g.fillStyle = 'rgba(255,255,255,0.22)'; g.fillRect(0, 0, 128, 10); });
-const signTex = (text, bg, fg) => canvasTex(`sign:${text}:${bg}:${fg}`, 512, 128, (g, w, h) => {
+export const signTex = (text, bg, fg) => canvasTex(`sign:${text}:${bg}:${fg}`, 512, 128, (g, w, h) => {
   g.fillStyle = bg; g.beginPath(); g.roundRect(4, 4, w - 8, h - 8, 24); g.fill(); g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 4; g.stroke();
   let fs = 58; g.font = `900 ${fs}px Inter, system-ui, sans-serif`; while (fs > 26 && g.measureText(text).width > w - 44) { fs -= 2; g.font = `900 ${fs}px Inter, system-ui, sans-serif`; } // textos largos se achican
   g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 3);
@@ -78,10 +78,10 @@ const aoPad = (x, y, w, d, z = 0.075) => {
   const m = new THREE.Mesh(memo(`aoG:${w}:${d}`, () => { const p = new THREE.PlaneGeometry(w + 0.9, d + 0.9); p.rotateX(-Math.PI / 2); return p; }), memo('aoM', () => new THREE.MeshBasicMaterial({ map: aoTex(), transparent: true, depthWrite: false })));
   m.position.copy(W(x + w / 2, y + d / 2, z)); return m;
 };
-const boxAt = (x, y, z, w, d, h, m, r = 0.05) => { const o = mesh(rbox(w, h, d, r), m); o.position.copy(W(x + w / 2, y + d / 2, z + h / 2)); return o; };
+export const boxAt = (x, y, z, w, d, h, m, r = 0.05) => { const o = mesh(rbox(w, h, d, r), m); o.position.copy(W(x + w / 2, y + d / 2, z + h / 2)); return o; };
 
 // ── Modelos ──────────────────────────────────────────────────────────────────
-function warehouse(P, { x, y, w, d, h, roof, doors = 3, logo, rh = 0.55, windows = true }) {
+export function warehouse(P, { x, y, w, d, h, roof, doors = 3, logo, rh = 0.55, windows = true }) {
   const g = new THREE.Group(); g.add(aoPad(x, y, w, d));
   g.add(boxAt(x, y, 0, w, d, h, memo(`wallM:${P.wall}`, () => new THREE.MeshStandardMaterial({ color: P.wall, map: wallMap(P.wall, P === PALETTE.dark), roughness: 0.62, metalness: 0.04 })), 0.04)); // muro con paneles
   g.add(boxAt(x - 0.02, y - 0.02, 0, w + 0.04, d + 0.04, 0.16, mat(roof, { roughness: 0.5 }), 0.02));
@@ -125,7 +125,7 @@ function container(color, L = 1.9) {
   const m = mesh(memo(`cont:${L}`, () => new THREE.BoxGeometry(L, 0.62, 0.68)), new THREE.MeshStandardMaterial({ map: stripes(color, new THREE.Color(color).offsetHSL(0, 0, -0.1).getStyle(), 18), roughness: 0.55, metalness: 0.2 }));
   m.position.y = 0.31; g.add(m); return g;
 }
-function truck(color, cont, dark) {
+export function truck(color, cont, dark) {
   const g = new THREE.Group();
   const trailerM = cont ? new THREE.MeshStandardMaterial({ map: stripes('#2BB3A8', '#22948B', 18), roughness: 0.45, metalness: 0.25 }) : dark ? mat('#B9B4C8', { roughness: 0.65 }) : mat('#FFFFFF', { roughness: 0.3 });
   const tr = mesh(rbox(1.2, 0.74, 0.64, 0.06), trailerM); tr.position.set(-0.26, 0.6, 0); g.add(tr);
@@ -162,7 +162,7 @@ function ship() {
   const bw = mesh(rbox(0.62, 0.1, 0.82, 0.02), mat('#1E2A44', { roughness: 0.1, metalness: 0.5 }), false); bw.position.set(0.42, 1.05, Wd / 2); g.add(bw);
   return g;
 }
-function forklift(withLoad) {
+export function forklift(withLoad) {
   const g = new THREE.Group();
   const b = mesh(rbox(0.62, 0.34, 0.46, 0.08), mat('#F2B705', { roughness: 0.4 })); b.position.set(0, 0.3, 0); g.add(b);
   const seat = mesh(rbox(0.26, 0.24, 0.3, 0.05), mat('#2A2733')); seat.position.set(-0.05, 0.58, 0); g.add(seat);
@@ -177,13 +177,13 @@ function forklift(withLoad) {
   [[-0.2, 0.25], [-0.2, -0.25], [0.2, 0.25], [0.2, -0.25]].forEach(([px, pz]) => { const w = mesh(wg, mat('#16151C')); w.rotation.x = Math.PI / 2; w.position.set(px, 0.1, pz); g.add(w); });
   return g;
 }
-function pallet(alert) {
+export function pallet(alert) {
   const g = new THREE.Group();
   const base = mesh(memo('pb', () => new THREE.BoxGeometry(0.56, 0.08, 0.56)), mat('#A47B4F', { roughness: 0.9 })); base.position.y = 0.04; g.add(base);
   const bx = mesh(rbox(0.5, 0.38, 0.5, 0.03), new THREE.MeshStandardMaterial({ map: cartonTex(alert), roughness: 0.85 })); bx.position.y = 0.27; g.add(bx);
   return g;
 }
-function tree(P, s = 1, variant = 1) {
+export function tree(P, s = 1, variant = 1) {
   const g = new THREE.Group();
   const tr = mesh(memo('trunk', () => new THREE.CylinderGeometry(0.06, 0.09, 0.5, 8)), mat('#8B6B4A')); tr.position.y = 0.25; g.add(tr);
   const hs = ((variant % 5) - 2) * 0.015;
@@ -211,7 +211,7 @@ function plaza(P, x, y, name) {
   });
   return g;
 }
-function store(P, x, y, name) {
+export function store(P, x, y, name) {
   const g = new THREE.Group(), w = 2.4, d = 1.9, h = 1.08; g.add(aoPad(x, y, w, d));
   const dark = P === PALETTE.dark, wCol = dark ? '#F0EDF7' : '#FFFFFF', purp = '#3B1D6E', blk = '#14121A';
   const glass = mat(P.glass, { roughness: 0.08, metalness: 0.7, emissive: P.glass, emissiveIntensity: dark ? 0.35 : 0 });
@@ -231,7 +231,7 @@ function store(P, x, y, name) {
   s.position.copy(W(x + w / 2, y + d + 0.06, h + 0.09)); g.add(s);
   return g;
 }
-function factory(P, n = N.PROV, roofC) {
+export function factory(P, n = N.PROV, roofC) {
   const g = new THREE.Group(); g.add(aoPad(n.x, n.y, n.w, n.d));
   g.add(boxAt(n.x, n.y, 0, n.w, n.d, n.h, mat(P === PALETTE.dark ? '#B9B3CC' : '#C9D1DE'), 0.04));
   for (let i = 0; i < 4; i++) {
