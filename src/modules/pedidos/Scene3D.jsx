@@ -47,17 +47,17 @@ const waterTex = (dark) => canvasTex(`wtex:${dark}`, 256, 256, (g, w, h) => {
 });
 // Baliza holográfica (gradiente vertical) y charco de luz cálida bajo los postes
 const beaconTex = (color) => canvasTex(`bcn:${color}`, 32, 128, (g) => { const grd = g.createLinearGradient(0, 128, 0, 0); grd.addColorStop(0, `${color}AA`); grd.addColorStop(0.35, `${color}44`); grd.addColorStop(1, `${color}00`); g.fillStyle = grd; g.fillRect(0, 0, 32, 128); });
-const glowPoolTex = () => canvasTex('gp', 64, 64, (g) => { const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32); grd.addColorStop(0, 'rgba(255, 224, 138, 0.55)'); grd.addColorStop(0.5, 'rgba(255, 198, 92, 0.22)'); grd.addColorStop(1, 'rgba(255, 198, 92, 0)'); g.fillStyle = grd; g.fillRect(0, 0, 64, 64); });
+export const glowPoolTex = () => canvasTex('gp', 64, 64, (g) => { const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32); grd.addColorStop(0, 'rgba(255, 224, 138, 0.55)'); grd.addColorStop(0.5, 'rgba(255, 198, 92, 0.22)'); grd.addColorStop(1, 'rgba(255, 198, 92, 0)'); g.fillStyle = grd; g.fillRect(0, 0, 64, 64); });
 // Texturas de suelo y muros con detalle visible a distancia (sin bumpMap, que rompe el bloom)
 const rep = (t, n) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(n, n); return t; };
-const grassMap = (base, alt, dark) => rep(canvasTex(`gmap:${base}:${dark}`, 256, 256, (g, w, h) => {
+export const grassMap = (base, alt, dark) => rep(canvasTex(`gmap:${base}:${dark}`, 256, 256, (g, w, h) => {
   g.fillStyle = base; g.fillRect(0, 0, w, h); g.fillStyle = alt;
   for (let i = -w; i < w * 2; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 16, 0); g.lineTo(i - h + 16, h); g.lineTo(i - h, h); g.fill(); } // franjas de jardín
   for (let i = 0; i < 180; i++) { g.fillStyle = i % 2 ? (dark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.14)') : 'rgba(0, 0, 0, 0.07)'; g.beginPath(); g.arc((i * 97) % w, (i * 53) % h, 4 + (i % 10), 0, Math.PI * 2); g.fill(); }
 }), 6);
-const roadMap = (base) => rep(canvasTex(`rmap:${base}`, 256, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let i = 0; i < 400; i++) { g.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.12)'; g.fillRect((i * 73) % w, (i * 137) % h, 3 + (i % 4), 3 + (i % 4)); } }), 8);
-const padMap = (base, dark) => rep(canvasTex(`pmap:${base}:${dark}`, 256, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); g.strokeStyle = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)'; g.lineWidth = 2; for (let k = 0; k <= w; k += 64) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, h); g.moveTo(0, k); g.lineTo(w, k); g.stroke(); } }), 5);
-const plazaTileMap = (base, dark) => rep(canvasTex(`ptile:${base}:${dark}`, 256, 256, (g, w, h) => {
+export const roadMap = (base) => rep(canvasTex(`rmap:${base}`, 256, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); for (let i = 0; i < 400; i++) { g.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.12)'; g.fillRect((i * 73) % w, (i * 137) % h, 3 + (i % 4), 3 + (i % 4)); } }), 8);
+export const padMap = (base, dark) => rep(canvasTex(`pmap:${base}:${dark}`, 256, 256, (g, w, h) => { g.fillStyle = base; g.fillRect(0, 0, w, h); g.strokeStyle = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)'; g.lineWidth = 2; for (let k = 0; k <= w; k += 64) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, h); g.moveTo(0, k); g.lineTo(w, k); g.stroke(); } }), 5);
+export const plazaTileMap = (base, dark) => rep(canvasTex(`ptile:${base}:${dark}`, 256, 256, (g, w, h) => {
   g.fillStyle = base; g.fillRect(0, 0, w, h);
   g.strokeStyle = dark ? 'rgba(255,255,255,0.055)' : 'rgba(15,23,42,0.065)'; g.lineWidth = 2; for (let k = 0; k <= w; k += 64) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, h); g.moveTo(0, k); g.lineTo(w, k); g.stroke(); }
   g.strokeStyle = dark ? 'rgba(255,255,255,0.025)' : 'rgba(15,23,42,0.03)'; g.lineWidth = 1; for (let k = 32; k < w; k += 64) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, h); g.moveTo(0, k); g.lineTo(w, k); g.stroke(); }

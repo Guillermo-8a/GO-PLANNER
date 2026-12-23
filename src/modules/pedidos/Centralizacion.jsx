@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Lock, Unlock, Upload, Search, Download, ChevronDown } from 'lucide-react';
 
 import { kvLoadAll, kvSet } from '../../TeamTrackerPage';
+import ZONAS from './zonas.json';
 import FCST_BASE from './fcst_ss27.json';
 import MS from '../../components/MultiSelect';
 import Bodega3D, { EDADES, edad } from './Bodega3D';
@@ -219,7 +220,7 @@ function bodega(rows, zonas) {
   const ult4 = semanas.slice(-5, -1) // 4 semanas completas; la actual va a medias
     .reduce((a, w) => a + w.sal, 0) / 4;
   return {
-    prod, destinos: Object.values(dest).sort((a, b) => b.sal + b.pend - a.sal - a.pend).slice(0, 3), lotes: lotes.sort((a, b) => b.dias - a.dias), parado, valor, anticipado, dias: parado ? pzsDias / parado : null,
+    prod, destinos: Object.values(dest).sort((a, b) => b.sal + b.pend - a.sal - a.pend), lotes: lotes.sort((a, b) => b.dias - a.dias), parado, valor, anticipado, dias: parado ? pzsDias / parado : null,
     mediana, rapido: salidas ? vel.reduce((a, v) => a + (v[0] <= XD ? v[1] : 0), 0) / salidas : null,
     ult4, semanas: semanas.slice(-20), edades: EDADES.map((e) => ({ ...e, pzs: lotes.reduce((a, l) => a + (edad(l.dias) === e ? l.pzs : 0), 0) })),
   };
@@ -270,6 +271,18 @@ export default function Centralizacion({ t, isDark }) {
     setBusy(false);
   };
   useEffect(() => { cargar(); }, []);
+  // OCs basura: se sacan de todos los cálculos (no se borran de SAP). La lista se publica para todos.
+  const excluir = async (oc, quitar = false) => {
+    if (!quitar && !window.confirm(`¿Excluir la OC ${oc} de Centralización? Se puede restaurar.`)) return;
+    setBusy(true); setErr('');
+    try {
+      const excl = quitar ? (raw.excl || []).filter((x) => x !== oc) : [...new Set([...(raw.excl || []), oc])];
+      await kvSet(KEY, JSON.stringify({ ...raw, excl, flujo: compacta(raw.flujo.length ? raw.flujo : [KEEP]) }));
+      setRaw({ ...raw, excl });
+    } catch (e) { setErr(`No se pudo guardar: ${e.message}`); }
+    setBusy(false);
+  };
+  const toggleModelo = (m) => setF((p) => ({ ...p, MODELO: p.MODELO?.length === 1 && p.MODELO[0] === m ? [] : [m] }));
 
   const FILTROS = [['SECCION', 'Sección'], ['GOA', 'GOA'], ['TIPO', 'Tipo'], ['PROVEEDOR', 'Proveedor'], ['MARCA', 'Marca'], ['MODELO', 'Modelo'], ['MES', 'Mes compromiso'], ['ZONA', 'Zona']];
   const set = (k) => new Set(F[k] || []);
@@ -277,7 +290,8 @@ export default function Centralizacion({ t, isDark }) {
   const base = useMemo(() => {
     if (!raw) return null;
     const fcst = parseFcst(raw.fcst || []), porK = Object.fromEntries(fcst.map((f) => [K(f.modelo), f]));
-    const rows = rellena(raw.flujo || []).map((r) => { const f = porK[K(r.MODELO)]; return { ...r, MODELO: f?.modelo || r.MODELO, SECCION: f?.secD || r.SECCION, MES: String(r.COMPROMISO || '').slice(0, 7) }; });
+    const fuera = new Set(raw.excl || []);
+    const rows = rellena(raw.flujo || []).filter((r) => !fuera.has(r.OC)).map((r) => { const f = porK[K(r.MODELO)]; return { ...r, ZONA: r.TIENDA ? r.ZONA || ZONAS[r.TIENDA] || 'Sin zona' : '', MODELO: f?.modelo || r.MODELO, SECCION: f?.secD || r.SECCION, MES: String(r.COMPROMISO || '').slice(0, 7) }; });
     const conSap = new Set(rows.map((r) => K(r.MODELO)));
     return { fcst, rows, items: [...rows, ...fcst.filter((f) => !conSap.has(K(f.modelo))).map((f) => ({ MODELO: f.modelo, SECCION: f.secD, GOA: f.goaD }))] };
   }, [raw]);
@@ -363,7 +377,7 @@ export default function Centralizacion({ t, isDark }) {
 
       {/* Bodega 3D */}
       <div className={`${card} overflow-hidden`}>
-        <Bodega3D lotes={B.lotes} prod={B.prod} tiendas={B.destinos} saliendo={B.ult4 > 0} isDark={isDark} onPick={(m) => setF((p) => ({ ...p, MODELO: [m] }))} />
+        <Bodega3D lotes={B.lotes} prod={B.prod} tiendas={B.destinos} saliendo={B.ult4 > 0} isDark={isDark} onPick={toggleModelo} />
       </div>
 
       <div className="grid lg:grid-cols-5 gap-4">
@@ -377,7 +391,7 @@ export default function Centralizacion({ t, isDark }) {
           <div className="mt-4 space-y-1.5 max-h-72 overflow-auto pr-1">
             {!porModelo.length && <div className={`text-xs ${muted}`}>Nada parado.</div>}
             {porModelo.map((x) => (
-              <button key={x.modelo} onClick={() => setF((p) => ({ ...p, MODELO: [x.modelo] }))} className={`w-full flex items-center gap-3 px-3 py-1.5 rounded-lg border text-left ${t.cardInner}`}>
+              <button key={x.modelo} onClick={() => toggleModelo(x.modelo)} className={`w-full flex items-center gap-3 px-3 py-1.5 rounded-lg border text-left ${t.cardInner}`}>
                 <span className="w-10 text-center text-sm font-black shrink-0" style={{ color: edad(x.dias).c }}>{x.dias}d</span>
                 <span className={`flex-1 truncate text-xs font-bold ${t.text}`}>{x.modelo}</span>
                 <span className={`text-xs font-black ${t.text}`}>{fmt(x.pzs)}</span>
@@ -413,7 +427,7 @@ export default function Centralizacion({ t, isDark }) {
             </tr></thead>
             <tbody>
               {mods.map((m) => (
-                <Fila key={m.modelo} m={m} p0={paradoDe[K(m.modelo)]} t={t} open={open === m.modelo} onClick={() => setOpen(open === m.modelo ? '' : m.modelo)} />
+                <Fila key={m.modelo} m={m} p0={paradoDe[K(m.modelo)]} t={t} open={open === m.modelo} onExcluir={admin ? excluir : null} onClick={() => setOpen(open === m.modelo ? '' : m.modelo)} />
               ))}
             </tbody>
           </table>
@@ -441,16 +455,21 @@ export default function Centralizacion({ t, isDark }) {
               <span className={`font-black sm:w-40 shrink-0 truncate ${t.text}`}>{h.modelo}</span>
               <span className={`order-last sm:order-none basis-full sm:basis-auto flex-1 min-w-0 ${muted}`}>{h.txt}</span>
               <Chip k={h.own} />
+              {admin && h.oc && <button onClick={() => excluir(h.oc)} className="text-[10px] font-black text-rose-400 border border-rose-400/40 rounded-md px-2 py-0.5">Excluir OC</button>}
             </div>
           ))}
           {!hallV.length && <div className={`text-xs py-3 ${muted}`}>Sin hallazgos.</div>}
+        </div>
+        <div className={`mt-3 flex flex-wrap items-center gap-1.5 text-[11px] ${muted}`}>
+          {raw.excl?.length ? <><b>OCs excluidas · {raw.excl.length}:</b>{raw.excl.map((oc) => <span key={oc} className={`px-2 py-0.5 rounded-full border ${t.cardInner}`}>{oc}{admin && <button onClick={() => excluir(oc, true)} title="Restaurar" className="ml-1.5 font-black">×</button>}</span>)}</> : null}
+          {!admin && <span>Para excluir OCs basura, desbloquea con el candado.</span>}
         </div>
       </div>
     </div>
   );
 }
 
-function Fila({ m, p0, t, open, onClick }) {
+function Fila({ m, p0, t, open, onClick, onExcluir }) {
   const muted = t.textMuted;
   const p = (a, b) => (b ? Math.min(100, (a / b) * 100) : 0);
   const ocs = Object.values(m.ocs);
@@ -486,7 +505,7 @@ function Fila({ m, p0, t, open, onClick }) {
                   <div key={o.OC} className={`p-3 rounded-xl border ${t.cardInner}`}>
                     <div className="flex flex-wrap justify-between gap-2 text-xs">
                       <span className={`font-black ${t.text}`}>OC {o.OC}{o.OC_CERRADA === 'true' && !N(o.PZS_REC_CEDIS) ? <span className="ml-1 text-rose-400">· CERRADA SIN RECIBIR</span> : null} <span className={`font-normal ${muted}`}>· {o.TIPO} · {o.DESTINO_OC === 'TIENDA' ? `directo a tienda ${o.CENTRO_OC}` : `CEDIS ${o.CENTRO_OC}`} · {fmt(N(o.PZS_REC_CEDIS))}/{fmt(N(o.PZS_PEDIDAS))} pzs · {o.tiendas.length} tiendas</span></span>
-                      <span className={muted}>{s.length ? `${new Set(s.map((x) => x.slice(0, 10))).size} días con salida` : 'sin salidas'}</span>
+                      <span className={muted}>{s.length ? `${new Set(s.map((x) => x.slice(0, 10))).size} días con salida` : 'sin salidas'}{onExcluir && <button onClick={() => onExcluir(o.OC)} className="ml-2 px-2 py-0.5 rounded-md font-black text-rose-400 border border-rose-400/40">Excluir OC</button>}</span>
                     </div>
                     <div className="relative h-16 mt-2 mx-8">
                       <div className="absolute top-8 left-0 right-0 h-px bg-white/15" />
