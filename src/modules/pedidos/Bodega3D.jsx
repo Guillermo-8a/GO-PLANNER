@@ -108,7 +108,7 @@ export default function Bodega3D({ lotes, prod, tiendas, saliendo, isDark, onPic
     [['IMPORTACION', 'Proveedor importación', -6, '#14B8A6'], ['NACIONAL', 'Proveedor nacional', 4, '#3B82F6']].forEach(([k, nombre, y, color]) => {
       const x = -19.5, p = prod[k];
       add(factory(P, { x, y: y - 1.3, w: 3.4, d: 2.6, h: 1.4 }, color));
-      label(x + 1.7, y, 3.4, nombre, p.pzs ? `En producción / camino: <b style="color:${ENTRA}">${fmt(p.pzs)} pzs</b> · ${p.ocs} OC${p.vencidas ? `<br><span style="color:#F87171">${fmt(p.vencidas)} pzs vencidas</span>` : ''}` : 'Sin OC pendiente', color);
+      label(x + 1.7, y, 3.4, nombre, p.pzs ? `En producción hacia 895S: <b style="color:${ENTRA}">${fmt(p.pzs)} pzs</b> · ${p.ocs} OC${p.vencidas ? `<br><span style="color:#F87171">${fmt(p.vencidas)} pzs vencidas</span>` : ''}` : 'Sin OC pendiente', color);
       const dock = y < 0 ? -2 : 2, path = [[-15.4, y], [-12, y], [-12, dock], [-8.6, dock]];
       calle(path, ENTRA, p.pzs > 0);
       if (p.pzs > 0) flota(path, color, Math.min(3, Math.ceil(p.pzs / 60000) + (p.pzs > 5000 ? 1 : 0)), 1.6);
@@ -120,7 +120,7 @@ export default function Bodega3D({ lotes, prod, tiendas, saliendo, isDark, onPic
     [-6.1, -3.4, -0.55, 2.35, 5.2].forEach((y) => box(-5, y, 0.121, 10, 0.05, 0.008, P.padLine, undefined, 0));
     [-8.9, 8.2].forEach((x) => [-2, 2].forEach((y) => { for (let i = 0; i < 5; i++) box(x, y - 0.62 + i * 0.3, 0.05, 0.7, 0.14, 0.008, '#E8E6F0', undefined, 0); }));
     box(-7.4, -6.5, 0.1, 14.8, 0.2, 0.9, P.wall2);
-    add(warehouse(P, { x: -3.5, y: -9.6, w: 7, d: 2.4, h: 2, roof: P.roofA, doors: 4, logo: 'CEDIS 880S' }));
+    add(warehouse(P, { x: -3.5, y: -9.6, w: 7, d: 2.4, h: 2, roof: P.roofA, doors: 4, logo: 'BODEGA 895S' }));
     [-6.6, 6.5].forEach((x) => [-5, 4.6].forEach((y) => box(x, y, 0.1, 0.12, 0.12, 1.6, '#6D4FD8')));
     [-2, 2].forEach((y) => [-7.5, 7.35].forEach((x) => box(x, y - 0.8, 0.12, 0.15, 1.6, 0.04, '#E0BB3E')));
 
@@ -161,7 +161,7 @@ export default function Bodega3D({ lotes, prod, tiendas, saliendo, isDark, onPic
       calle(path, SALE, saliendo);
       if (saliendo) flota(path, '#6D4FD8', 1, 1.8); else if (r === 0) at(truck('#6D4FD8', false, isDark), 9.4, dock, 0.06);
     });
-    label(0, -8.4, 4.2, 'CEDIS de centralización', `${fmt(total)} pzs en bodega`, '#8B6CF6');
+    label(0, -8.4, 4.2, 'Bodega 895S', `${fmt(total)} pzs en bodega`, '#8B6CF6');
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, cam));
@@ -226,7 +226,7 @@ export default function Bodega3D({ lotes, prod, tiendas, saliendo, isDark, onPic
         {[['+', 1.25], ['−', 0.8]].map(([s, f]) => <button key={s} onClick={() => api.current?.(f)} className="w-7 h-7 rounded-lg bg-black/50 text-white font-black">{s}</button>)}
       </div>
       <div className={`absolute bottom-2 left-3 right-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-bold pointer-events-none ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-        <span className="flex items-center gap-1"><i className="w-4 h-1 rounded" style={{ background: ENTRA }} />Entrada a CEDIS</span>
+        <span className="flex items-center gap-1"><i className="w-4 h-1 rounded" style={{ background: ENTRA }} />Entrada a 895S</span>
         <span className="flex items-center gap-1"><i className="w-4 h-1 rounded" style={{ background: SALE }} />Salida a tienda</span>
         <span>|</span>
         {EDADES.map((e) => <span key={e.l} className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm" style={{ background: e.c }} />{e.l}</span>)}
