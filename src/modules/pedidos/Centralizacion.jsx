@@ -2,10 +2,12 @@
 // Datos: Apps Script (bq/centralizacion/Code.gs) que corre BigQuery con el usuario de Mems y publica JSON
 // { actualizado, fcst: [[...]], flujo: [[head], ...rows] }. Solo lectura: nadie sube CSV.
 import { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Lock, Unlock, Upload, Search, Download, ChevronDown, Factory, Warehouse, Truck, Store, ClipboardList, Target, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Lock, Unlock, Upload, Search, Download, ChevronDown } from 'lucide-react';
 
 import { kvLoadAll, kvSet } from '../../TeamTrackerPage';
 import FCST_BASE from './fcst_ss27.json';
+import MS from '../../components/MultiSelect';
+import Bodega3D, { EDADES, edad } from './Bodega3D';
 
 // Se guarda en el mismo almacén del Team Tracker (Apps Script) bajo esta llave; se edita con el PIN del Team Tracker.
 const KEY = 'centralizacion';
@@ -22,7 +24,7 @@ const csvRows = (txt) => {
   return out.filter((r) => r.some((c) => c.trim()));
 };
 // El CSV del query repite los datos de la OC en cada tienda: se guardan solo una vez y como CSV para que pese ~1/4.
-const KEEP = ['OC', 'TIPO', 'SECCION', 'GOA', 'PROVEEDOR', 'MODELO', 'FCH_OC', 'COMPROMISO', 'FIN_VIGENCIA', 'PZS_PEDIDAS', 'PZS_REC_CEDIS', 'DT_CEDIS', 'DT_CEDIS_ULT', 'CENTRO_OC', 'DESTINO_OC', 'OC_CERRADA', 'TIENDA', 'PZS_ASIG', 'PZS_SALIDA', 'DT_SALIDA', 'PZS_TIENDA', 'DT_TIENDA', 'TR_CERRADO'];
+const KEEP = ['OC', 'TIPO', 'SECCION', 'GOA', 'PROVEEDOR', 'MODELO', 'FCH_OC', 'COMPROMISO', 'FIN_VIGENCIA', 'PZS_PEDIDAS', 'PZS_REC_CEDIS', 'DT_CEDIS', 'DT_CEDIS_ULT', 'CENTRO_OC', 'DESTINO_OC', 'OC_CERRADA', 'MARCA', 'PV_PEDIDO', 'TIENDA', 'ZONA', 'PZS_ASIG', 'PZS_SALIDA', 'DT_SALIDA', 'PZS_TIENDA', 'DT_TIENDA', 'TR_CERRADO'];
 const compacta = ([h, ...rs]) => {
   const ix = KEEP.map((k) => h.indexOf(k)), visto = new Set();
   const cel = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
@@ -125,9 +127,9 @@ function analiza(fcst, flujo) {
       if (o.DESTINO_OC === 'TIENDA') add('plan', `OC ${o.OC} va directo a tienda ${o.CENTRO_OC}, no pasa por CEDIS`, 2, o.OC);
       if (cm && cm.getFullYear() === ANIO && fEnt && !m.ent[cm.getMonth()]) add('plan', `OC ${o.OC} llega en ${MESES[cm.getMonth()]}; el FCST espera entradas en ${Object.keys(m.ent).filter((k) => m.ent[k]).map((k) => MESES[k]).join(', ')}`, 1, o.OC);
       // CEDIS
-      if (r > oa && dCu && dd(dCu, HOY) > XD) { atorados.push({ modelo: m.modelo, oc: o.OC, etapa: 'En CEDIS sin asignar', pzs: r - oa, dias: dd(dCu, HOY), own: 'o9', donde: `CEDIS ${o.CENTRO_OC}` }); add('o9', `OC ${o.OC}: ${fmt(r - oa)} pzs recibidas sin traslado hace ${dd(dCu, HOY)} d (¿O9 no generó asignación?)`, 2, o.OC); }
+      if (r > oa && dCu && dd(dCu, HOY) > XD && comp && comp < HOY) { atorados.push({ modelo: m.modelo, oc: o.OC, etapa: 'En CEDIS sin asignar', pzs: r - oa, dias: dd(dCu, HOY), own: 'o9', donde: `CEDIS ${o.CENTRO_OC}` }); add('o9', `OC ${o.OC}: ${fmt(r - oa)} pzs recibidas sin traslado hace ${dd(dCu, HOY)} d (¿O9 no generó asignación?)`, 2, o.OC); }
       const pend = Math.min(oa, r) - os;
-      if (pend > 0 && dC && dd(dC, HOY) > XD) { atorados.push({ modelo: m.modelo, oc: o.OC, etapa: 'En CEDIS con traslado', pzs: pend, dias: dd(dC, HOY), own: 'cedis', donde: `CEDIS ${o.CENTRO_OC}` }); add('cedis', `OC ${o.OC}: ${fmt(pend)} pzs con traslado sin salir (${dd(dC, HOY)} d en CEDIS)`, 2, o.OC); }
+      if (pend > 0 && dC && dd(dC, HOY) > XD && comp && comp < HOY) { atorados.push({ modelo: m.modelo, oc: o.OC, etapa: 'En CEDIS con traslado', pzs: pend, dias: dd(dC, HOY), own: 'cedis', donde: `CEDIS ${o.CENTRO_OC}` }); add('cedis', `OC ${o.OC}: ${fmt(pend)} pzs con traslado sin salir (${dd(dC, HOY)} d en CEDIS)`, 2, o.OC); }
     });
     if (m.tbd) add('plan', 'FCST con valores TBD', 1);
     if (!vivas.length && fEnt) {
@@ -156,11 +158,69 @@ function analiza(fcst, flujo) {
   };
 }
 
+// Los datos de la OC vienen solo en su primer renglón: se copian a todos para poder filtrar.
+const rellena = (flujo) => {
+  const [h, ...rs] = flujo.length ? flujo : [[]]; const vistos = {};
+  return rs.map((r) => {
+    const o = Object.fromEntries(h.map((k, i) => [k, r[i] ?? ''])); const k = `${o.OC}|${o.MODELO}`;
+    if (!vistos[k]) { vistos[k] = o; return o; }
+    Object.keys(o).forEach((c) => { if (!o[c] && !['TIENDA', 'ZONA', 'DT_SALIDA', 'DT_TIENDA', 'TR_CERRADO'].includes(c)) o[c] = vistos[k][c]; });
+    return o;
+  });
+};
+const dia = (s) => D(String(s || '').slice(0, 10));
+const lunes = (d) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); x.setHours(0, 0, 0, 0); return x; };
+
+// Lo parado = recibido en CEDIS − salido. Si llegó a tienda sin salida registrada, cuenta como salido.
+function bodega(rows, zonas) {
+  const g = {};
+  rows.forEach((r) => (g[`${r.OC}|${r.MODELO}`] ||= []).push(r));
+  const hoy = dia(HOY.toISOString());
+  const sem = {}, lotes = [], vel = [];
+  const S = (d) => { const k = +lunes(d); return (sem[k] ||= { k, ent: 0, sal: 0 }); };
+  let parado = 0, valor = 0, pzsDias = 0, anticipado = 0;
+  Object.values(g).forEach((rs) => {
+    const o = rs[0], rec = N(o.PZS_REC_CEDIS), dc = dia(o.DT_CEDIS);
+    if (!rec || !dc) return;
+    let salTot = 0, salZ = 0, pendZ = 0;
+    rs.forEach((t) => {
+      const q = Math.max(N(t.PZS_SALIDA), N(t.PZS_TIENDA)); salTot += q;
+      if (zonas.size && !zonas.has(t.ZONA)) return;
+      salZ += q; pendZ += Math.max(0, N(t.PZS_ASIG) - q);
+      const ds = dia(t.DT_SALIDA || t.DT_TIENDA);
+      if (q && ds) { vel.push([Math.max(0, dd(dc, ds)), q]); S(ds).sal += q; }
+    });
+    S(dc).ent += zonas.size ? Math.min(rec, salZ + pendZ) : rec;
+    const stock = Math.max(0, rec - salTot), mio = zonas.size ? Math.min(stock, pendZ) : stock;
+    if (!mio) return;
+    const dias = Math.max(0, dd(dc, hoy)), comp = dia(o.COMPROMISO);
+    parado += mio; pzsDias += mio * dias; valor += (mio * N(o.PV_PEDIDO)) / (N(o.PZS_PEDIDAS) || 1);
+    if (comp && comp > hoy) anticipado += mio;
+    lotes.push({ modelo: o.MODELO, oc: o.OC, pzs: mio, dias, comp: o.COMPROMISO });
+  });
+  vel.sort((a, b) => a[0] - b[0]);
+  const salidas = vel.reduce((a, v) => a + v[1], 0);
+  let ac = 0, mediana = null;
+  for (const [d, q] of vel) { ac += q; if (ac >= salidas / 2) { mediana = d; break; } }
+  let stock = 0;
+  const ks = Object.keys(sem).map(Number).sort((a, b) => a - b), semanas = [];
+  for (let d = new Date(ks[0] || +lunes(hoy)); d <= hoy; d.setDate(d.getDate() + 7)) {
+    const w = sem[+d] || { k: +d, ent: 0, sal: 0 }; stock = Math.max(0, stock + w.ent - w.sal); semanas.push({ ...w, stock });
+  }
+  const ult4 = semanas.slice(-5, -1) // 4 semanas completas; la actual va a medias
+    .reduce((a, w) => a + w.sal, 0) / 4;
+  return {
+    lotes: lotes.sort((a, b) => b.dias - a.dias), parado, valor, anticipado, dias: parado ? pzsDias / parado : null,
+    mediana, rapido: salidas ? vel.reduce((a, v) => a + (v[0] <= XD ? v[1] : 0), 0) / salidas : null,
+    ult4, semanas: semanas.slice(-20), edades: EDADES.map((e) => ({ ...e, pzs: lotes.reduce((a, l) => a + (edad(l.dias) === e ? l.pzs : 0), 0) })),
+  };
+}
+
 export default function Centralizacion({ t, isDark }) {
   const [raw, setRaw] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [fSec, setFSec] = useState('');
+  const [F, setF] = useState({});
   const [q, setQ] = useState('');
   const [own, setOwn] = useState('');
   const [open, setOpen] = useState('');
@@ -201,34 +261,42 @@ export default function Centralizacion({ t, isDark }) {
   };
   useEffect(() => { cargar(); }, []);
 
-  const A = useMemo(() => (raw ? analiza(parseFcst(raw.fcst || []), raw.flujo || []) : null), [raw]);
-  const secs = useMemo(() => (A ? [...new Set(A.modelos.map((m) => m.secD).filter(Boolean))].sort() : []), [A]);
-  const ok = (m) => (!fSec || m.secD === fSec) && (!q || `${m.modelo} ${m.prov} ${m.goaD}`.toLowerCase().includes(q.toLowerCase()));
-  const mods = A ? A.modelos.filter(ok).sort((a, b) => b.fEnt - a.fEnt) : [];
-  const vis = new Set(mods.map((m) => m.modelo));
-  const hall = A ? A.hallazgos.filter((h) => vis.has(h.modelo)) : [];
-  const ator = A ? A.atorados.filter((h) => vis.has(h.modelo)) : [];
+  const FILTROS = [['SECCION', 'Sección'], ['GOA', 'GOA'], ['TIPO', 'Tipo'], ['PROVEEDOR', 'Proveedor'], ['MARCA', 'Marca'], ['MODELO', 'Modelo'], ['MES', 'Mes compromiso'], ['ZONA', 'Zona']];
+  const set = (k) => new Set(F[k] || []);
+  // Cada renglón (SAP + modelos del FCST sin OC) con sus campos de filtro; las opciones se acotan con los demás filtros.
+  const base = useMemo(() => {
+    if (!raw) return null;
+    const fcst = parseFcst(raw.fcst || []), porK = Object.fromEntries(fcst.map((f) => [K(f.modelo), f]));
+    const rows = rellena(raw.flujo || []).map((r) => { const f = porK[K(r.MODELO)]; return { ...r, MODELO: f?.modelo || r.MODELO, SECCION: f?.secD || r.SECCION, MES: String(r.COMPROMISO || '').slice(0, 7) }; });
+    const conSap = new Set(rows.map((r) => K(r.MODELO)));
+    return { fcst, rows, items: [...rows, ...fcst.filter((f) => !conSap.has(K(f.modelo))).map((f) => ({ MODELO: f.modelo, SECCION: f.secD, GOA: f.goaD }))] };
+  }, [raw]);
+  const pasa = (r, salvo) => FILTROS.every(([k]) => k === salvo || !F[k]?.length || F[k].includes(r[k])) && (!q || `${r.MODELO} ${r.PROVEEDOR || ''} ${r.GOA || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const V = useMemo(() => {
+    if (!base) return null;
+    const items = base.items.filter((r) => pasa(r)), mset = new Set(items.map((r) => K(r.MODELO)));
+    // la zona solo recorta tiendas; la OC completa se conserva para saber qué sigue en bodega
+    const sinZona = base.rows.filter((r) => pasa(r, 'ZONA'));
+    const conZona = new Set(base.rows.filter((r) => pasa(r)).map((r) => `${r.OC}|${r.MODELO}`));
+    const rows = F.ZONA?.length ? sinZona.filter((r) => conZona.has(`${r.OC}|${r.MODELO}`)) : sinZona;
+    const vivos = rows.filter((r) => !(r.OC_CERRADA === 'true' && !N(r.PZS_REC_CEDIS)));
+    const vista = rows.filter((r) => !F.ZONA?.length || F.ZONA.includes(r.ZONA));
+    const head = vista.length ? Object.keys(vista[0]) : [];
+    const A = analiza(base.fcst.filter((f) => mset.has(K(f.modelo))), head.length ? [head, ...vista.map((r) => head.map((c) => r[c]))] : []);
+    return { A, B: bodega(vivos, new Set(F.ZONA || [])) };
+  }, [base, F, q]);
+  const A = V?.A, B = V?.B;
+  const opciones = (k) => (base ? [...new Set(base.items.filter((r) => pasa(r, k)).map((r) => r[k]).filter(Boolean))].sort() : []);
+  const mods = A ? A.modelos.slice().sort((a, b) => b.rec - a.rec || b.fEnt - a.fEnt) : [];
+  const hall = A ? A.hallazgos : [];
+  const porModelo = Object.values((B?.lotes || []).reduce((m, l) => { const x = (m[l.modelo] ||= { modelo: l.modelo, pzs: 0, dias: 0 }); x.dias = Math.round((x.dias * x.pzs + l.dias * l.pzs) / (x.pzs + l.pzs)); x.pzs += l.pzs; return m; }, {})).sort((a, b) => b.pzs - a.pzs);
+  const paradoDe = Object.fromEntries(porModelo.map((x) => [K(x.modelo), x]));
 
   const card = `rounded-2xl border ${t.card}`;
   const muted = t.textMuted;
 
   if (!A) return <div className={`${card} p-10 text-center text-sm font-bold animate-pulse ${muted}`}>{err || 'Cargando centralización…'}</div>;
 
-  const T = mods.reduce((a, m) => { ['fEnt', 'ped', 'rec', 'asig', 'sal', 'tie'].forEach((k) => { a[k] = (a[k] || 0) + m[k]; }); return a; }, {});
-  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
-  const etapas = [
-    { k: 'fEnt', l: 'FCST entradas', I: Target, c: '#A78BFA' },
-    { k: 'ped', l: 'Pedido (OC)', I: ClipboardList, c: '#C4B5FD' },
-    { k: 'rec', l: 'Recibido CEDIS', I: Warehouse, c: '#E0BB3E' },
-    { k: 'asig', l: 'Asignado', I: Factory, c: '#F472B6' },
-    { k: 'sal', l: 'Salido', I: Truck, c: '#38BDF8' },
-    { k: 'tie', l: 'En tienda', I: Store, c: '#34D399' },
-  ];
-  const maxE = Math.max(1, ...etapas.map((e) => T[e.k] || 0));
-  const gapTxt = { rec: A.lt != null ? `${A.lt} d OC→CEDIS` : '', sal: A.enC != null ? `${A.enC} d en CEDIS` : '', tie: A.tra != null ? `${A.tra} d tránsito` : '' };
-  const meses = [...new Set(Object.keys(A.mes.ent).filter((k) => A.mes.ent[k] || A.mes.sal[k] || A.mes.ped[k]).map(Number))];
-  const mesesV = meses.length ? Array.from({ length: Math.max(...meses) - Math.min(...meses) + 1 }, (_, i) => Math.min(...meses) + i) : [];
-  const maxM = Math.max(1, ...mesesV.flatMap((k) => [A.mes.ent[k], A.mes.ped[k], A.mes.rec[k], A.mes.sal[k], A.mes.salR[k]]));
   const cOwn = Object.fromEntries(Object.keys(OWN).map((k) => [k, hall.filter((h) => h.own === k).length]));
   const hallV = own ? hall.filter((h) => h.own === own) : hall;
 
@@ -243,78 +311,82 @@ export default function Centralizacion({ t, isDark }) {
   return (
     <div className="space-y-4">
       {/* Encabezado */}
-      <div className={`${card} p-5 relative overflow-hidden`}>
-        <div className="absolute -right-16 -top-16 w-64 h-64 rounded-full blur-3xl opacity-30" style={{ background: 'radial-gradient(#8A73AD,#E0BB3E00)' }} />
-        <div className="flex flex-wrap items-end justify-between gap-3 relative">
+      <div className={`${card} p-5 relative z-30`}>
+                <div className="flex flex-wrap items-end justify-between gap-3 relative">
           <div>
             <div className={`text-[10px] font-black tracking-[0.2em] uppercase ${t.accent2}`}>Proyecto 2027</div>
-            <h2 className={`text-2xl font-black tracking-tight ${t.text}`}>Centralización SS27</h2>
+            <h2 className={`text-2xl font-black tracking-tight ${t.text}`}>Bodega de centralización</h2>
             <p className={`text-xs mt-1 ${muted}`}>{A.modelos.length} modelos · {A.conOc} con OC en SAP · actualizado {raw.actualizado ? new Date(raw.actualizado).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border ${t.input}`}><Search size={13} className={muted} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Modelo, proveedor…" className="bg-transparent outline-none text-xs w-36" /></div>
-            <select value={fSec} onChange={(e) => setFSec(e.target.value)} className={`px-3 py-1.5 rounded-lg border text-xs font-bold ${t.input}`}><option value="">Todas las secciones</option>{secs.map((s) => <option key={s}>{s}</option>)}</select>
             <button onClick={cargar} className={`p-2 rounded-lg ${t.btnGhost}`} title="Volver a leer"><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /></button>
             {admin && <label className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer ${t.btn}`} title="CSV de q_centralizacion.sql y/o CSV del FCST"><Upload size={13} /> Publicar CSV<input type="file" accept=".csv" multiple hidden onChange={(e) => { subir([...e.target.files]); e.target.value = ''; }} /></label>}
             <button onClick={candado} className={`p-2 rounded-lg ${t.btnGhost}`} title={admin ? 'Salir de edición' : 'Editar (PIN)'}>{admin ? <Unlock size={14} className="text-amber-400" /> : <Lock size={14} />}</button>
           </div>
         </div>
+        <div className="flex flex-wrap gap-2 mt-3 relative z-20">
+          {FILTROS.map(([k, l]) => <MS key={k} label={l} options={opciones(k)} selected={[...set(k)]} onChange={(v) => setF((p) => ({ ...p, [k]: v }))} t={t} isDark={isDark} />)}
+          {(q || Object.values(F).some((v) => v?.length)) && <button onClick={() => { setF({}); setQ(''); }} className={`text-xs px-3 py-1.5 rounded-lg font-bold ${t.btnGhost}`}>Limpiar</button>}
+        </div>
         {err && <div className="mt-3 text-xs text-rose-400">{err}</div>}
         {!raw.flujo?.length && <div className="mt-3 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs">Aún no hay flujo de SAP publicado: se muestra solo el FCST. Para publicarlo: corre <b>q_centralizacion.sql</b> en BigQuery, descarga el CSV y súbelo con el candado 🔒 → Publicar CSV.</div>}
       </div>
 
-      {/* Flujo */}
-      <div className={`${card} p-5`}>
-        <div className={`text-sm font-black mb-4 ${t.text}`}>Del FCST a la tienda</div>
-        <div className="grid grid-cols-3 md:grid-cols-6 gap-3 items-end">
-          {etapas.map((e, i) => (
-            <div key={e.k} className="flex flex-col items-center text-center">
-              {gapTxt[e.k] ? <div className="text-[10px] font-bold mb-1" style={{ color: e.c }}>{gapTxt[e.k]}</div> : <div className="h-[15px] mb-1" />}
-              <div className="w-full h-28 flex items-end justify-center"><div className="w-3/4 rounded-xl transition-all duration-700" style={{ height: `${Math.max(4, ((T[e.k] || 0) / maxE) * 100)}%`, background: `linear-gradient(180deg, ${e.c}, ${e.c}33)`, boxShadow: `0 0 24px -6px ${e.c}` }} /></div>
-              <e.I size={15} className="mt-2" style={{ color: e.c }} />
-              <div className={`text-lg font-black ${t.text}`}>{fmt(T[e.k])}</div>
-              <div className={`text-[10px] font-bold uppercase ${muted}`}>{e.l}</div>
-              <div className={`text-[10px] ${muted}`}>{i ? `${pct(T[e.k], T[etapas[i - 1].k])} de la etapa previa` : 'pzs'}</div>
-            </div>
-          ))}
+      {/* Indicadores de bodega */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        {[
+          ['Parado en bodega', `${fmt(B.parado)} pzs`, B.valor ? `$${fmt(B.valor / 1e3)} mil a PV sin IVA` : `${porModelo.length} modelos`, '#E0BB3E'],
+          ['Antigüedad promedio', B.dias != null ? `${Math.round(B.dias)} d` : '—', 'ponderada por pzs', '#FB923C'],
+          ['Tiempo de salida', B.mediana != null ? `${B.mediana} d` : '—', 'mediana CEDIS → salida', '#38BDF8'],
+          [`Sale en ≤ ${XD} días`, B.rapido != null ? `${Math.round(B.rapido * 100)}%` : '—', 'de las pzs ya salidas', '#34D399'],
+          ['Ritmo de salida', `${fmt(B.ult4)} pzs`, B.ult4 ? `por semana · ${(B.parado / B.ult4).toFixed(1)} sem de inventario` : 'por semana (últ. 4)', '#A78BFA'],
+        ].map(([l, v, sub, c]) => (
+          <div key={l} className={`${card} p-4`} style={{ borderTop: `3px solid ${c}` }}>
+            <div className={`text-[10px] font-black uppercase ${muted}`}>{l}</div>
+            <div className={`text-2xl font-black ${t.text}`}>{v}</div>
+            <div className={`text-[10px] ${muted}`}>{sub}</div>
+          </div>
+        ))}
+      </div>
+      {B.anticipado > 0 && <div className="px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-500 text-xs"><b>{fmt(B.anticipado)} pzs</b> de lo parado llegaron antes de su fecha compromiso (mercancía de temporada adelantada).</div>}
+
+      {/* Bodega 3D + qué está parado */}
+      <div className="grid lg:grid-cols-5 gap-4">
+        <div className={`${card} overflow-hidden lg:col-span-3 min-w-0`}>
+          <Bodega3D lotes={B.lotes} saliendo={B.ult4 > 0} isDark={isDark} onPick={(m) => setF((p) => ({ ...p, MODELO: [m] }))} />
+        </div>
+        <div className={`${card} p-5 lg:col-span-2 min-w-0`}>
+          <div className={`text-sm font-black ${t.text}`}>Parado por antigüedad</div>
+          <div className="flex h-3 rounded-full overflow-hidden mt-3 bg-white/10">{B.edades.map((e) => <div key={e.l} title={`${e.l}: ${fmt(e.pzs)}`} style={{ width: `${B.parado ? (e.pzs / B.parado) * 100 : 0}%`, background: e.c }} />)}</div>
+          <div className="grid grid-cols-5 gap-1 mt-2 text-center">{B.edades.map((e) => <div key={e.l}><div className="text-[10px] font-bold" style={{ color: e.c }}>{e.l}</div><div className={`text-xs font-black ${t.text}`}>{fmt(e.pzs)}</div></div>)}</div>
+          <div className="mt-4 space-y-1.5 max-h-72 overflow-auto pr-1">
+            {!porModelo.length && <div className={`text-xs ${muted}`}>Nada parado.</div>}
+            {porModelo.map((x) => (
+              <button key={x.modelo} onClick={() => setF((p) => ({ ...p, MODELO: [x.modelo] }))} className={`w-full flex items-center gap-3 px-3 py-1.5 rounded-lg border text-left ${t.cardInner}`}>
+                <span className="w-10 text-center text-sm font-black shrink-0" style={{ color: edad(x.dias).c }}>{x.dias}d</span>
+                <span className={`flex-1 truncate text-xs font-bold ${t.text}`}>{x.modelo}</span>
+                <span className={`text-xs font-black ${t.text}`}>{fmt(x.pzs)}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-5 gap-4">
-        {/* Plan vs real */}
-        <div className={`${card} p-5 lg:col-span-3 min-w-0`}>
-          <div className={`text-sm font-black ${t.text}`}>Plan vs real por mes · {ANIO}</div>
-          <div className="flex flex-wrap gap-3 mt-1 mb-4 text-[10px] font-bold">
-            {[['FCST entrada', '#A78BFA'], ['Pedido (compromiso)', '#C4B5FD55'], ['Recibido CEDIS', '#E0BB3E'], ['FCST salida', '#38BDF855'], ['Salido real', '#38BDF8']].map(([l, c]) => <span key={l} className={`flex items-center gap-1 ${muted}`}><i className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: c }} />{l}</span>)}
-          </div>
-          {mesesV.length ? (
-            <div className="flex items-end justify-around gap-2 h-36 overflow-x-auto">
-              {mesesV.map((k) => (
-                <div key={k} className="flex flex-col items-center gap-1">
-                  <div className="flex items-end gap-0.5">
-                    <Bar v={A.mes.ent[k]} c="#A78BFA" /><Bar v={A.mes.ped[k]} c="#C4B5FD55" /><Bar v={A.mes.rec[k]} c="#E0BB3E" />
-                    <span className="w-1.5" /><Bar v={A.mes.sal[k]} c="#38BDF855" /><Bar v={A.mes.salR[k]} c="#38BDF8" />
-                  </div>
-                  <div className={`text-[10px] font-bold ${muted}`}>{MESES[k]}</div>
-                </div>
-              ))}
-            </div>
-          ) : <div className={`text-xs ${muted}`}>Sin meses con FCST.</div>}
-        </div>
-
-        {/* Dónde se atora */}
-        <div className={`${card} p-5 lg:col-span-2 min-w-0`}>
-          <div className={`text-sm font-black flex items-center gap-2 ${t.text}`}><AlertTriangle size={15} className="text-amber-500" /> Dónde se atora <span className={`text-xs ${muted}`}>· {ator.length}</span></div>
-          <div className="mt-3 space-y-2 max-h-64 overflow-auto pr-1">
-            {!ator.length && <div className={`text-xs ${muted}`}>Nada atorado. 🙌</div>}
-            {ator.slice(0, 40).map((a, i) => (
-              <div key={i} className={`flex items-center gap-3 p-2 rounded-xl border ${t.cardInner}`}>
-                <div className="text-center w-12 shrink-0"><div className="text-lg font-black leading-none" style={{ color: a.dias > 14 ? '#F87171' : OWN[a.own].c }}>{a.dias}</div><div className={`text-[9px] ${muted}`}>días</div></div>
-                <div className="min-w-0 flex-1"><div className={`text-xs font-black truncate ${t.text}`}>{a.modelo} · {fmt(a.pzs)} pzs</div><div className={`text-[10px] truncate ${muted}`}>{a.etapa} · {a.donde} · OC {a.oc}</div></div>
-                <Chip k={a.own} />
+      {/* Entradas vs salidas */}
+      <div className={`${card} p-5`}>
+        <div className={`text-sm font-black ${t.text}`}>Entradas, salidas e inventario por semana</div>
+        <div className="flex gap-3 mt-1 text-[10px] font-bold">{[['Entra', '#E0BB3E'], ['Sale', '#38BDF8'], ['Queda en bodega', '#A78BFA']].map(([l, c]) => <span key={l} className={`flex items-center gap-1 ${muted}`}><i className="w-2.5 h-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
+        <div className="flex items-end gap-2 h-44 mt-3 overflow-x-auto">
+          {B.semanas.map((w) => {
+            const max = Math.max(1, ...B.semanas.flatMap((x) => [x.ent, x.sal, x.stock]));
+            return (
+              <div key={w.k} className="flex-1 min-w-[34px] flex flex-col items-center gap-1" title={`Entra ${fmt(w.ent)} · Sale ${fmt(w.sal)} · Queda ${fmt(w.stock)}`}>
+                <div className="flex items-end gap-0.5 h-36">{[[w.ent, '#E0BB3E'], [w.sal, '#38BDF8'], [w.stock, '#A78BFA']].map(([v, c]) => <div key={c} className="w-2 rounded-t" style={{ height: `${v ? Math.max(2, (v / max) * 100) : 0}%`, background: c }} />)}</div>
+                <div className={`text-[9px] whitespace-nowrap ${muted}`}>{fd(new Date(w.k).toISOString())}</div>
               </div>
-            ))}
-          </div>
+            );
+          })}
         </div>
       </div>
 
@@ -351,11 +423,11 @@ export default function Centralizacion({ t, isDark }) {
         <div className="overflow-auto max-h-[60vh]">
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10"><tr className={`${t.tableHead} border-y text-[10px] uppercase`} style={{ background: isDark ? '#221d2a' : '#f9fafb' }}>
-              {['', 'Modelo', 'Sección / GOA', 'Proveedor', 'FCST ent.', 'Pedido', 'CEDIS', 'Salido', 'Tienda', 'Lead time real', 'Días CEDIS', 'Frecuencia salida', 'Cumple fecha', 'O9'].map((c) => <th key={c} className="px-3 py-2 text-left font-black whitespace-nowrap">{c}</th>)}
+              {['', 'Modelo', 'Sección / GOA', 'Proveedor', 'FCST ent.', 'Pedido', 'CEDIS', 'Salido', 'Tienda', 'Parado', 'Antigüedad', 'Lead time real', 'Días CEDIS', 'Frecuencia salida', 'Cumple fecha', 'O9'].map((c) => <th key={c} className="px-3 py-2 text-left font-black whitespace-nowrap">{c}</th>)}
             </tr></thead>
             <tbody>
               {mods.map((m) => (
-                <Fila key={m.modelo} m={m} t={t} open={open === m.modelo} onClick={() => setOpen(open === m.modelo ? '' : m.modelo)} />
+                <Fila key={m.modelo} m={m} p0={paradoDe[K(m.modelo)]} t={t} open={open === m.modelo} onClick={() => setOpen(open === m.modelo ? '' : m.modelo)} />
               ))}
             </tbody>
           </table>
@@ -365,7 +437,7 @@ export default function Centralizacion({ t, isDark }) {
   );
 }
 
-function Fila({ m, t, open, onClick }) {
+function Fila({ m, p0, t, open, onClick }) {
   const muted = t.textMuted;
   const p = (a, b) => (b ? Math.min(100, (a / b) * 100) : 0);
   const ocs = Object.values(m.ocs);
@@ -381,6 +453,8 @@ function Fila({ m, t, open, onClick }) {
         {[['rec', '#E0BB3E'], ['sal', '#38BDF8'], ['tie', '#34D399']].map(([k, c]) => (
           <td key={k} className="px-3 py-2"><div className={t.text}>{fmt(m[k])}</div><div className="h-1 w-14 rounded bg-white/10 mt-0.5"><div className="h-1 rounded" style={{ width: `${p(m[k], m.ped)}%`, background: c }} /></div></td>
         ))}
+        <td className={`px-3 py-2 font-black ${t.text}`}>{p0 ? fmt(p0.pzs) : '—'}</td>
+        <td className="px-3 py-2 font-black" style={{ color: p0 ? edad(p0.dias).c : undefined }}>{p0 ? `${p0.dias} d` : '—'}</td>
         <td className={`px-3 py-2 ${t.text}`}>{m.lt != null ? `${m.lt} d` : '—'}</td>
         <td className={`px-3 py-2 ${m.enC > XD ? 'text-amber-400 font-black' : t.text}`}>{m.enC != null ? `${m.enC} d` : '—'}</td>
         <td className={`px-3 py-2 whitespace-nowrap ${t.text}`}>{m.freq != null ? `cada ${m.freq.toFixed(1)} d · ${m.olas.length} olas` : m.olas.length ? '1 ola' : '—'}</td>
@@ -388,7 +462,7 @@ function Fila({ m, t, open, onClick }) {
         <td className="px-3 py-2"><Lock size={12} style={{ color: OWN.o9.c }} /></td>
       </tr>
       {open && (
-        <tr className={`border-b ${t.border}`}><td colSpan={14} className="px-5 py-4">
+        <tr className={`border-b ${t.border}`}><td colSpan={16} className="px-5 py-4">
           {!ocs.length ? <div className={`text-xs ${muted}`}>Sin OC en SAP para este modelo. FCST entradas: {Object.entries(m.ent).filter(([, v]) => v).map(([k, v]) => `${MESES[k]} ${fmt(v)}`).join(' · ') || '—'}</div> : (
             <div className="space-y-3">
               {ocs.map((o) => {
