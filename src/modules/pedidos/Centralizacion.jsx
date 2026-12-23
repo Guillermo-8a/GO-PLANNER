@@ -22,13 +22,13 @@ const csvRows = (txt) => {
   return out.filter((r) => r.some((c) => c.trim()));
 };
 // El CSV del query repite los datos de la OC en cada tienda: se guardan solo una vez y como CSV para que pese ~1/4.
-const KEEP = ['OC', 'TIPO', 'SECCION', 'GOA', 'PROVEEDOR', 'MODELO', 'FCH_OC', 'COMPROMISO', 'FIN_VIGENCIA', 'PZS_PEDIDAS', 'PZS_REC_CEDIS', 'DT_CEDIS', 'DT_CEDIS_ULT', 'CENTRO_OC', 'DESTINO_OC', 'TIENDA', 'PZS_ASIG', 'PZS_SALIDA', 'DT_SALIDA', 'PZS_TIENDA', 'DT_TIENDA'];
+const KEEP = ['OC', 'TIPO', 'SECCION', 'GOA', 'PROVEEDOR', 'MODELO', 'FCH_OC', 'COMPROMISO', 'FIN_VIGENCIA', 'PZS_PEDIDAS', 'PZS_REC_CEDIS', 'DT_CEDIS', 'DT_CEDIS_ULT', 'CENTRO_OC', 'DESTINO_OC', 'OC_CERRADA', 'TIENDA', 'PZS_ASIG', 'PZS_SALIDA', 'DT_SALIDA', 'PZS_TIENDA', 'DT_TIENDA', 'TR_CERRADO'];
 const compacta = ([h, ...rs]) => {
   const ix = KEEP.map((k) => h.indexOf(k)), visto = new Set();
   const cel = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   return [KEEP, ...rs.map((r) => {
     const k = `${r[ix[0]]}|${r[ix[5]]}`, rep = visto.has(k); visto.add(k);
-    return KEEP.map((c, j) => { const v = r[ix[j]] ?? ''; if (rep && j < 15 && c !== 'OC' && c !== 'MODELO') return ''; return c === 'DT_SALIDA' || c === 'DT_TIENDA' ? v.slice(0, 10) : v; });
+    return KEEP.map((c, j) => { const v = r[ix[j]] ?? ''; if (rep && j < KEEP.indexOf('TIENDA') && c !== 'OC' && c !== 'MODELO') return ''; return c === 'DT_SALIDA' || c === 'DT_TIENDA' ? v.slice(0, 10) : v; });
   })].map((r) => r.map(cel).join(',')).join('\n');
 };
 
@@ -86,16 +86,28 @@ function analiza(fcst, flujo) {
   const hallazgos = [], atorados = [];
   const mes = { ent: Array(12).fill(0), ped: Array(12).fill(0), rec: Array(12).fill(0), sal: Array(12).fill(0), salR: Array(12).fill(0) };
   const modelos = Object.values(byM).map((m) => {
-    const ocs = Object.values(m.ocs);
+    const ocs = Object.values(m.ocs), vivas = ocs.filter((o) => !(o.OC_CERRADA === 'true' && !N(o.PZS_REC_CEDIS)));
     const fEnt = Object.values(m.ent).reduce((a, b) => a + b, 0), fSal = Object.values(m.sal).reduce((a, b) => a + b, 0);
     Object.entries(m.ent).forEach(([k, v]) => { mes.ent[k] += v; }); Object.entries(m.sal).forEach(([k, v]) => { mes.sal[k] += v; });
     let ped = 0, ped27 = 0, rec = 0, asig = 0, sal = 0, tie = 0; const lt = [], enC = [], tra = [], olas = new Set(); let cumple = 0, conRec = 0;
     const prov = m.proveedor || ocs[0]?.PROVEEDOR || '';
     const add = (own, txt, sev = 1, oc = '') => hallazgos.push({ modelo: m.modelo, sec: m.secD, own, txt, sev, oc });
+    // Limpieza de importación: OC cerrada sin recibir = cancelada (basura); misma cantidad y compromiso que otra OC abierta = posible duplicado.
+    const dupDe = {}, vistoDup = {};
+    ocs.filter((o) => o.OC_CERRADA !== 'true' && !N(o.PZS_REC_CEDIS)).sort((a, b) => a.OC.localeCompare(b.OC)).forEach((o) => {
+      const k = `${N(o.PZS_PEDIDAS)}|${o.COMPROMISO}`; if (vistoDup[k]) dupDe[o.OC] = vistoDup[k]; else vistoDup[k] = o.OC;
+    });
     ocs.forEach((o) => {
-      const p = N(o.PZS_PEDIDAS), r = N(o.PZS_REC_CEDIS); ped += p; rec += r;
+      const p = N(o.PZS_PEDIDAS), r = N(o.PZS_REC_CEDIS);
+      if (o.OC_CERRADA === 'true' && !r) {
+        const abiertos = o.tiendas.filter((t) => t.TR_CERRADO !== 'true' && !N(t.PZS_SALIDA)).length;
+        if (abiertos) add('plan', `OC ${o.OC} cerrada sin recibir (${fmt(p)} pzs) con ${abiertos} traslados abiertos a tienda: limpiar`, 2, o.OC);
+        return;
+      }
+      if (dupDe[o.OC]) add('plan', `OC ${o.OC} posible duplicado de ${dupDe[o.OC]} (mismas ${fmt(p)} pzs y compromiso ${fd(o.COMPROMISO)})`, 2, o.OC);
+      ped += p; rec += r;
       const comp = D(o.FIN_VIGENCIA || o.COMPROMISO), dC = D(o.DT_CEDIS), dCu = D(o.DT_CEDIS_ULT) || dC;
-      const cm = D(o.COMPROMISO); if (cm && cm.getFullYear() === ANIO) { mes.ped[cm.getMonth()] += p; ped27 += p; }
+      const cm = D(o.COMPROMISO); if (cm && cm.getFullYear() === ANIO) { mes.ped[cm.getMonth()] += p; if (!dupDe[o.OC]) ped27 += p; }
       if (dC && dC.getFullYear() === ANIO) mes.rec[dC.getMonth()] += r;
       if (dC) { conRec++; lt.push(dd(D(o.FCH_OC), dC)); if (comp && dC <= new Date(+comp + 864e5)) cumple++; }
       let oa = 0, os = 0;
@@ -118,18 +130,18 @@ function analiza(fcst, flujo) {
       if (pend > 0 && dC && dd(dC, HOY) > XD) { atorados.push({ modelo: m.modelo, oc: o.OC, etapa: 'En CEDIS con traslado', pzs: pend, dias: dd(dC, HOY), own: 'cedis', donde: `CEDIS ${o.CENTRO_OC}` }); add('cedis', `OC ${o.OC}: ${fmt(pend)} pzs con traslado sin salir (${dd(dC, HOY)} d en CEDIS)`, 2, o.OC); }
     });
     if (m.tbd) add('plan', 'FCST con valores TBD', 1);
-    if (!ocs.length && fEnt) {
+    if (!vivas.length && fEnt) {
       const k = Math.min(...Object.keys(m.ent).filter((x) => m.ent[x]).map(Number));
       const falta = dd(HOY, new Date(ANIO, k, 1));
-      add('plan', `Sin OC en SAP · FCST espera ${fmt(fEnt)} pzs desde ${MESES[k]} (${falta} d)`, falta < 60 ? 3 : 1);
+      add('plan', `Sin OC ${ocs.length ? 'viva (solo canceladas)' : 'en SAP'} · FCST espera ${fmt(fEnt)} pzs desde ${MESES[k]} (${falta} d)`, falta < 60 ? 3 : 1);
     }
     // Solo las OC con compromiso en el año del FCST cuentan contra él; las anteriores son historia (lead time, frecuencia).
-    if (ocs.length && fEnt && !ped27) add('plan', `Sin OC para ${ANIO} · solo OCs anteriores; FCST espera ${fmt(fEnt)} pzs`, 2);
+    if (vivas.length && fEnt && !ped27) add('plan', `Sin OC para ${ANIO} · solo OCs anteriores; FCST espera ${fmt(fEnt)} pzs`, 2);
     if (ped27 && fEnt && Math.abs(ped27 - fEnt) / fEnt > 0.15) add('plan', `Pedido ${ANIO} ${fmt(ped27)} vs FCST ${fmt(fEnt)} (${ped27 > fEnt ? '+' : ''}${Math.round(((ped27 - fEnt) / fEnt) * 100)}%)`, 1);
     if (m.fueraFcst) add('plan', 'Modelo con OC pero fuera del FCST de centralización', 1);
     const ol = [...olas].sort(); const gaps = ol.slice(1).map((x, i) => dd(D(ol[i]), D(x)));
     return {
-      ...m, prov, nOc: ocs.length, ocs, fEnt, fSal, ped, rec, asig, sal, tie,
+      ...m, prov, nOc: vivas.length, ocs, fEnt, fSal, ped, rec, asig, sal, tie,
       lt: med(lt), enC: med(enC), tra: med(tra), cumple: conRec ? cumple / conRec : null,
       olas: ol, freq: gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null,
     };
@@ -386,7 +398,7 @@ function Fila({ m, t, open, onClick }) {
                 return (
                   <div key={o.OC} className={`p-3 rounded-xl border ${t.cardInner}`}>
                     <div className="flex flex-wrap justify-between gap-2 text-xs">
-                      <span className={`font-black ${t.text}`}>OC {o.OC} <span className={`font-normal ${muted}`}>· {o.TIPO} · {o.DESTINO_OC === 'TIENDA' ? `directo a tienda ${o.CENTRO_OC}` : `CEDIS ${o.CENTRO_OC}`} · {fmt(N(o.PZS_REC_CEDIS))}/{fmt(N(o.PZS_PEDIDAS))} pzs · {o.tiendas.length} tiendas</span></span>
+                      <span className={`font-black ${t.text}`}>OC {o.OC}{o.OC_CERRADA === 'true' && !N(o.PZS_REC_CEDIS) ? <span className="ml-1 text-rose-400">· CERRADA SIN RECIBIR</span> : null} <span className={`font-normal ${muted}`}>· {o.TIPO} · {o.DESTINO_OC === 'TIENDA' ? `directo a tienda ${o.CENTRO_OC}` : `CEDIS ${o.CENTRO_OC}`} · {fmt(N(o.PZS_REC_CEDIS))}/{fmt(N(o.PZS_PEDIDAS))} pzs · {o.tiendas.length} tiendas</span></span>
                       <span className={muted}>{s.length ? `${new Set(s.map((x) => x.slice(0, 10))).size} días con salida` : 'sin salidas'}</span>
                     </div>
                     <div className="relative h-16 mt-2 mx-8">
