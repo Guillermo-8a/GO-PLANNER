@@ -21,6 +21,16 @@ const csvRows = (txt) => {
   if (cur || row.length) { row.push(cur); out.push(row); }
   return out.filter((r) => r.some((c) => c.trim()));
 };
+// El CSV del query repite los datos de la OC en cada tienda: se guardan solo una vez y como CSV para que pese ~1/4.
+const KEEP = ['OC', 'TIPO', 'SECCION', 'GOA', 'PROVEEDOR', 'MODELO', 'FCH_OC', 'COMPROMISO', 'FIN_VIGENCIA', 'PZS_PEDIDAS', 'PZS_REC_CEDIS', 'DT_CEDIS', 'DT_CEDIS_ULT', 'CENTRO_OC', 'DESTINO_OC', 'TIENDA', 'PZS_ASIG', 'PZS_SALIDA', 'DT_SALIDA', 'PZS_TIENDA', 'DT_TIENDA'];
+const compacta = ([h, ...rs]) => {
+  const ix = KEEP.map((k) => h.indexOf(k)), visto = new Set();
+  const cel = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return [KEEP, ...rs.map((r) => {
+    const k = `${r[ix[0]]}|${r[ix[5]]}`, rep = visto.has(k); visto.add(k);
+    return KEEP.map((c, j) => { const v = r[ix[j]] ?? ''; if (rep && j < 15 && c !== 'OC' && c !== 'MODELO') return ''; return c === 'DT_SALIDA' || c === 'DT_TIENDA' ? v.slice(0, 10) : v; });
+  })].map((r) => r.map(cel).join(',')).join('\n');
+};
 
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const MES_RX = /^(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)/i;
@@ -79,13 +89,13 @@ function analiza(fcst, flujo) {
     const ocs = Object.values(m.ocs);
     const fEnt = Object.values(m.ent).reduce((a, b) => a + b, 0), fSal = Object.values(m.sal).reduce((a, b) => a + b, 0);
     Object.entries(m.ent).forEach(([k, v]) => { mes.ent[k] += v; }); Object.entries(m.sal).forEach(([k, v]) => { mes.sal[k] += v; });
-    let ped = 0, rec = 0, asig = 0, sal = 0, tie = 0; const lt = [], enC = [], tra = [], olas = new Set(); let cumple = 0, conRec = 0;
+    let ped = 0, ped27 = 0, rec = 0, asig = 0, sal = 0, tie = 0; const lt = [], enC = [], tra = [], olas = new Set(); let cumple = 0, conRec = 0;
     const prov = m.proveedor || ocs[0]?.PROVEEDOR || '';
     const add = (own, txt, sev = 1, oc = '') => hallazgos.push({ modelo: m.modelo, sec: m.secD, own, txt, sev, oc });
     ocs.forEach((o) => {
       const p = N(o.PZS_PEDIDAS), r = N(o.PZS_REC_CEDIS); ped += p; rec += r;
       const comp = D(o.FIN_VIGENCIA || o.COMPROMISO), dC = D(o.DT_CEDIS), dCu = D(o.DT_CEDIS_ULT) || dC;
-      const cm = D(o.COMPROMISO); if (cm && cm.getFullYear() === ANIO) mes.ped[cm.getMonth()] += p;
+      const cm = D(o.COMPROMISO); if (cm && cm.getFullYear() === ANIO) { mes.ped[cm.getMonth()] += p; ped27 += p; }
       if (dC && dC.getFullYear() === ANIO) mes.rec[dC.getMonth()] += r;
       if (dC) { conRec++; lt.push(dd(D(o.FCH_OC), dC)); if (comp && dC <= new Date(+comp + 864e5)) cumple++; }
       let oa = 0, os = 0;
@@ -113,7 +123,9 @@ function analiza(fcst, flujo) {
       const falta = dd(HOY, new Date(ANIO, k, 1));
       add('plan', `Sin OC en SAP · FCST espera ${fmt(fEnt)} pzs desde ${MESES[k]} (${falta} d)`, falta < 60 ? 3 : 1);
     }
-    if (ocs.length && fEnt && Math.abs(ped - fEnt) / fEnt > 0.15) add('plan', `Pedido ${fmt(ped)} vs FCST ${fmt(fEnt)} (${ped > fEnt ? '+' : ''}${Math.round(((ped - fEnt) / fEnt) * 100)}%)`, 1);
+    // Solo las OC con compromiso en el año del FCST cuentan contra él; las anteriores son historia (lead time, frecuencia).
+    if (ocs.length && fEnt && !ped27) add('plan', `Sin OC para ${ANIO} · solo OCs anteriores; FCST espera ${fmt(fEnt)} pzs`, 2);
+    if (ped27 && fEnt && Math.abs(ped27 - fEnt) / fEnt > 0.15) add('plan', `Pedido ${ANIO} ${fmt(ped27)} vs FCST ${fmt(fEnt)} (${ped27 > fEnt ? '+' : ''}${Math.round(((ped27 - fEnt) / fEnt) * 100)}%)`, 1);
     if (m.fueraFcst) add('plan', 'Modelo con OC pero fuera del FCST de centralización', 1);
     const ol = [...olas].sort(); const gaps = ol.slice(1).map((x, i) => dd(D(ol[i]), D(x)));
     return {
@@ -148,7 +160,7 @@ export default function Centralizacion({ t, isDark }) {
     try {
       const all = await kvLoadAll(); setPin(all['admin-pin'] || null);
       let d = null; try { d = all[KEY] ? JSON.parse(all[KEY]) : null; } catch { d = null; }
-      setRaw({ actualizado: null, flujo: [], ...d, fcst: d?.fcst?.length ? d.fcst : FCST_BASE });
+      setRaw({ actualizado: null, ...d, flujo: typeof d?.flujo === 'string' ? csvRows(d.flujo) : d?.flujo || [], fcst: d?.fcst?.length ? d.fcst : FCST_BASE });
     } catch (e) { setErr(`No se pudieron leer los datos: ${e.message}`); setRaw((r) => r || { actualizado: null, fcst: FCST_BASE, flujo: [] }); }
     setBusy(false);
   };
@@ -162,15 +174,15 @@ export default function Centralizacion({ t, isDark }) {
   const subir = async (files) => {
     setBusy(true); setErr('');
     try {
-      const next = { ...raw };
+      const next = { ...raw }; let flujoCsv = null;
       for (const f of files) {
         const rows = csvRows((await f.text()).replace(/^\ufeff/, ''));
         if (rows.some((r) => r.some((c) => /modelo proveedor/i.test(c)))) next.fcst = rows;
-        else if (rows[0]?.includes('OC') && rows[0]?.includes('MODELO')) next.flujo = rows;
+        else if (rows[0]?.includes('OC') && rows[0]?.includes('MODELO')) { flujoCsv = compacta(rows); next.flujo = csvRows(flujoCsv); }
         else throw new Error(`${f.name}: no parece ni el FCST ni el resultado de q_centralizacion.sql`);
       }
       next.actualizado = new Date().toISOString();
-      await kvSet(KEY, JSON.stringify(next));
+      await kvSet(KEY, JSON.stringify({ ...next, flujo: flujoCsv ?? compacta(next.flujo.length ? next.flujo : [KEEP]) }));
       setRaw(next);
     } catch (e) { setErr(`No se pudo publicar: ${e.message}`); }
     setBusy(false);
