@@ -323,9 +323,9 @@ export default function Centralizacion({ t, isDark }) {
       {/* Modelos */}
       <div className={`${card} overflow-hidden`}>
         <div className={`px-5 py-3 text-sm font-black ${t.text}`}>Modelos · {mods.length}</div>
-        <div className="overflow-auto">
+        <div className="overflow-auto max-h-[60vh]">
           <table className="w-full text-xs">
-            <thead><tr className={`${t.tableHead} border-y text-[10px] uppercase`}>
+            <thead className="sticky top-0 z-10"><tr className={`${t.tableHead} border-y text-[10px] uppercase`} style={{ background: isDark ? '#221d2a' : '#f9fafb' }}>
               {['', 'Modelo', 'Sección / GOA', 'Proveedor', 'FCST ent.', 'Pedido', 'CEDIS', 'Salido', 'Tienda', 'Lead time real', 'Días CEDIS', 'Frecuencia salida', 'Cumple fecha', 'O9'].map((c) => <th key={c} className="px-3 py-2 text-left font-black whitespace-nowrap">{c}</th>)}
             </tr></thead>
             <tbody>
