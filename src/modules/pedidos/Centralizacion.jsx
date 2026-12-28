@@ -438,22 +438,8 @@ export default function Centralizacion({ t, isDark }) {
             ))}
           </div>
         </div>
-      {/* Entradas vs salidas */}
-      <div className={`${card} p-5 lg:col-span-3 min-w-0 flex flex-col`}>
-        <div className={`text-sm font-black ${t.text}`}>Entradas, salidas e inventario por semana</div>
-        <div className="flex gap-3 mt-1 text-[10px] font-bold">{[['Entra', '#E0BB3E'], ['Sale', '#38BDF8'], ['Queda en bodega', '#A78BFA']].map(([l, c]) => <span key={l} className={`flex items-center gap-1 ${muted}`}><i className="w-2.5 h-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
-        <div className="flex gap-2 flex-1 min-h-[200px] mt-3 overflow-x-auto">
-          {B.semanas.map((w) => {
-            const max = Math.max(1, ...B.semanas.flatMap((x) => [x.ent, x.sal, x.stock]));
-            return (
-              <div key={w.k} className="flex-1 min-w-[34px] flex flex-col items-center gap-1 h-full" title={`Entra ${fmt(w.ent)} · Sale ${fmt(w.sal)} · Queda ${fmt(w.stock)}`}>
-                <div className="flex items-end gap-0.5 flex-1">{[[w.ent, '#E0BB3E'], [w.sal, '#38BDF8'], [w.stock, '#A78BFA']].map(([v, c]) => <div key={c} className="w-2 rounded-t" style={{ height: `${v ? Math.max(2, (v / max) * 100) : 0}%`, background: c }} />)}</div>
-                <div className={`text-[9px] whitespace-nowrap ${muted}`}>{fd(new Date(w.k).toISOString())}</div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      {/* Resumen dinámico */}
+      <Resumen mods={A.modelos} paradoDe={paradoDe} t={t} card={card} isDark={isDark} />
       </div>
 
       {/* Modelos */}
@@ -473,8 +459,9 @@ export default function Centralizacion({ t, isDark }) {
         </div>
       </div>
 
+      <div className="grid lg:grid-cols-5 gap-4">
       {/* Validador */}
-      <div className={`${card} p-5`}>
+      <div className={`${card} p-5 lg:col-span-3 min-w-0`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className={`text-sm font-black ${t.text}`}>Validador · ¿de quién es el error?</div>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -503,6 +490,70 @@ export default function Centralizacion({ t, isDark }) {
           {raw.excl?.length ? <><b>OCs excluidas · {raw.excl.length}:</b>{raw.excl.map((oc) => <span key={oc} className={`px-2 py-0.5 rounded-full border ${t.cardInner}`}>{oc}{admin && <button onClick={() => excluir(oc, true)} title="Restaurar" className="ml-1.5 font-black">×</button>}</span>)}</> : null}
           {!admin && <span>Para excluir OCs basura, desbloquea con el candado.</span>}
         </div>
+      </div>
+
+      {/* Entradas vs salidas */}
+      <div className={`${card} p-5 lg:col-span-2 min-w-0 flex flex-col`}>
+        <div className={`text-sm font-black ${t.text}`}>Entradas, salidas e inventario por semana</div>
+        <div className="flex gap-3 mt-1 text-[10px] font-bold">{[['Entra', '#E0BB3E'], ['Sale', '#38BDF8'], ['Queda en bodega', '#A78BFA']].map(([l, c]) => <span key={l} className={`flex items-center gap-1 ${muted}`}><i className="w-2.5 h-2.5 rounded-sm" style={{ background: c }} />{l}</span>)}</div>
+        <div className="flex gap-2 flex-1 min-h-[200px] mt-3 overflow-x-auto">
+          {B.semanas.slice(-10).map((w) => {
+            const max = Math.max(1, ...B.semanas.flatMap((x) => [x.ent, x.sal, x.stock]));
+            return (
+              <div key={w.k} className="flex-1 min-w-[30px] flex flex-col items-center gap-1 h-full" title={`Entra ${fmt(w.ent)} · Sale ${fmt(w.sal)} · Queda ${fmt(w.stock)}`}>
+                <div className="flex items-end gap-0.5 flex-1">{[[w.ent, '#E0BB3E'], [w.sal, '#38BDF8'], [w.stock, '#A78BFA']].map(([v, c]) => <div key={c} className="w-2 rounded-t" style={{ height: `${v ? Math.max(2, (v / max) * 100) : 0}%`, background: c }} />)}</div>
+                <div className={`text-[9px] whitespace-nowrap ${muted}`}>{fd(new Date(w.k).toISOString())}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+}
+
+// Tabla dinámica Sección → GOA → Marca; clic para abrir el siguiente nivel.
+const COLS = [['fEnt', 'FCST'], ['ped', 'Pedido'], ['rec', 'En 895S'], ['sal', 'Salido'], ['parado', 'Parado']];
+function Resumen({ mods, paradoDe, t, card, isDark }) {
+  const [abierto, setAbierto] = useState({});
+  const muted = t.textMuted;
+  const hojas = mods.map((m) => {
+    const p = paradoDe[K(m.modelo)];
+    return { niveles: [m.secD || 'Sin sección', m.goaD || 'Sin GOA', Object.values(m.ocs).find((o) => o.MARCA)?.MARCA || 'Sin marca'], fEnt: m.fEnt, ped: m.ped, rec: m.rec, sal: m.sal, parado: p?.pzs || 0, pzsDias: p ? p.pzs * p.dias : 0 };
+  });
+  const suma = (hs) => hs.reduce((a, h) => { [...COLS.map((c) => c[0]), 'pzsDias'].forEach((k) => { a[k] = (a[k] || 0) + h[k]; }); return a; }, {});
+  const filas = (hs, nivel, ruta) => Object.entries(hs.reduce((g, h) => { (g[h.niveles[nivel]] ||= []).push(h); return g; }, {}))
+    .map(([nombre, sub]) => ({ nombre, sub, v: suma(sub) }))
+    .sort((a, b) => b.v.parado - a.v.parado || b.v.ped - a.v.ped || b.v.fEnt - a.v.fEnt)
+    .flatMap(({ nombre, sub, v }) => {
+      const id = `${ruta}|${nombre}`, ab = abierto[id];
+      return [{ id, nombre, nivel, v, ab }, ...(ab && nivel < 2 ? filas(sub, nivel + 1, id) : [])];
+    });
+  const celdas = (v) => (<>
+    {COLS.map(([k]) => <td key={k} className={`px-2 py-1.5 text-right tabular-nums ${k === 'parado' ? 'font-black' : ''} ${t.text}`}>{v[k] ? fmt(v[k]) : '—'}</td>)}
+    <td className="px-2 py-1.5 text-right font-black" style={{ color: v.parado ? edad(Math.round(v.pzsDias / v.parado)).c : undefined }}>{v.parado ? `${Math.round(v.pzsDias / v.parado)} d` : '—'}</td>
+  </>);
+  return (
+    <div className={`${card} p-5 lg:col-span-3 min-w-0`}>
+      <div className={`text-sm font-black ${t.text}`}>Resumen · Sección / GOA / Marca</div>
+      <div className="mt-3 overflow-auto max-h-96">
+        <table className="w-full text-xs whitespace-nowrap">
+          <thead className="sticky top-0" style={{ background: isDark ? '#221d2a' : '#f9fafb' }}><tr className={`text-[10px] uppercase ${t.tableHead}`}>
+            <th className="px-2 py-1.5 text-left font-black">Nivel</th>{[...COLS.map((c) => c[1]), 'Antig.'].map((c) => <th key={c} className="px-2 py-1.5 text-right font-black">{c}</th>)}
+          </tr></thead>
+          <tbody>
+            {filas(hojas, 0, '').map((f) => (
+              <tr key={f.id} onClick={() => f.nivel < 2 && setAbierto((p) => ({ ...p, [f.id]: !p[f.id] }))} className={`border-b ${t.border} ${t.tableRow} ${f.nivel < 2 ? 'cursor-pointer' : ''}`}>
+                <td className={`py-1.5 pr-2 ${f.nivel === 0 ? `font-black ${t.text}` : f.nivel === 1 ? `font-bold ${t.text}` : muted}`} style={{ paddingLeft: 8 + f.nivel * 16 }}>
+                  {f.nivel < 2 && <ChevronDown size={11} className={`inline mr-1 transition-transform ${f.ab ? '' : '-rotate-90'}`} />}{f.nombre}
+                </td>
+                {celdas(f.v)}
+              </tr>
+            ))}
+            <tr className={`font-black ${t.text}`}><td className="px-2 py-1.5">Total</td>{celdas(suma(hojas))}</tr>
+          </tbody>
+        </table>
       </div>
     </div>
   );
